@@ -54,7 +54,7 @@ a.doc { color: inherit; text-decoration: underline dotted #9ca3af; text-underlin
 /* Under a finger a small chart's call name is text: a browser moves a tap to the nearest link, so a tap on the
    chart opened the documentation and never the chart. The open chart's title keeps the link. */
 @media (pointer: coarse) { .cell a.doc { pointer-events: none; } }
-.zoom { position: absolute; background: #fff; border: 1px solid #c4b5fd; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.12); z-index: 9; overflow: auto; scrollbar-gutter: stable; }
+.zoom { position: absolute; box-sizing: border-box; background: #fff; border: 1px solid #c4b5fd; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.12); z-index: 9; overflow: auto; scrollbar-gutter: stable; }
 .zoom .heading { box-sizing: border-box; padding: 10px 14px 6px; }
 .zoom .title { font-size: 13px; line-height: 1.35; color: #374151; overflow-wrap: anywhere; }
 .zoom .title > svg { vertical-align: middle; margin-right: 6px; }
@@ -468,13 +468,13 @@ function open(S, grid, cell, q, row, col, layer) {
   /* A phone: a panel across the screen under the bar, at full size (the
      grid is scaled down); else over the grid's cells, the headers in view. */
   const bar = document.querySelector(".measures").getBoundingClientRect().bottom;
-  const left = phone ? 6 : Math.max(6, first.left), top = Math.max(bar + 4, phone ? 0 : first.top);
-  const X0 = phone ? left : left - gr.left, Y0 = phone ? top : top - gr.top;
+  const minTop = bar + 4, maxH = Math.max(0, screenHeight() - minTop - 6);
+  const left = phone ? 6 : Math.max(6, first.left);
+  const X0 = phone ? left : left - gr.left;
   const W = phone ? screenWidth() - 12 : Math.min(Math.max(gr.right - left, 640), screenWidth() - left - 6);
-  const H = Math.max(0, screenHeight() - top - 6);
   const z = document.createElement("div"); z.className = "zoom" + (phone ? " phone" : "");
   OPEN = cell.dataset.key;
-  Object.assign(z.style, { left: X0 + "px", top: Y0 + "px", width: W + "px", height: H + "px" });
+  Object.assign(z.style, { left: X0 + "px", top: (phone ? minTop : minTop - gr.top) + "px", width: W + "px" });
   (phone ? document.body : grid).appendChild(z);
   const rn = S.rows.find(r => r[0] === row)[1], cn = S.cols.find(c => c[0] === col)[1];
   const ln = S.layers.length > 1 ? ", " + S.layers.find(l => l[0] === layer)[1] : "";
@@ -492,7 +492,16 @@ function open(S, grid, cell, q, row, col, layer) {
     key.appendChild(b);
   });
   heading.appendChild(key);
-  const d = draw(S, q, z.clientWidth, Math.max(300, H - heading.getBoundingClientRect().height), true);
+  /* Measure the flowed heading so a chart near the bottom of the screen slides
+     up far enough to show the whole plot inside the viewport without clipping. */
+  const headingH = heading.getBoundingClientRect().height;
+  const borderY = z.offsetHeight - z.clientHeight;
+  const wantH = Math.min(maxH, Math.ceil(headingH) + 420 + borderY);
+  const top = phone ? minTop : Math.max(minTop, Math.min(first.top, screenHeight() - 6 - wantH));
+  const H = Math.max(0, screenHeight() - top - 6);
+  const Y0 = phone ? top : top - gr.top;
+  Object.assign(z.style, { top: Y0 + "px", height: H + "px" });
+  const d = draw(S, q, z.clientWidth, Math.max(300, Math.floor(z.clientHeight - heading.getBoundingClientRect().height)), true);
   z.insertAdjacentHTML("beforeend", d.svg);
   const plot = z.querySelector(":scope > svg");
   const lit = [...grid.querySelectorAll(".h")].filter(h => h.dataset.key === "row:" + row || h.dataset.key === "col:" + col);

@@ -45,6 +45,33 @@ async function main() {
     assert.equal(await page.locator('.zoom').count(), 0, `chart ${i} closes`);
     assert.equal(await page.locator('.h.lit').count(), 0, `chart ${i}: headers unlit`);
   }
+  // Bottom-most chart opened while scrolled to the absolute bottom of the page:
+  // the expanded card must stay fully visible in the viewport with no clipped bottom half.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(100);
+  await page.locator('.cell:not(.empty)').last().click({ position: { x: 100, y: 30 } });
+  await page.waitForTimeout(260);
+  assert.equal(await page.locator('.zoom').count(), 1, 'bottom-most chart opens');
+  await checkZoomLayout(page);
+  // Toggling a contender inside the bottom-most chart keeps it fully visible.
+  const bottomToggle = page.locator('.zoom .key button:not(.off)').first();
+  await bottomToggle.click();
+  await page.waitForTimeout(260);
+  assert.equal(await page.locator('.zoom').count(), 1, 'bottom-most chart stays open after contender toggle');
+  await checkZoomLayout(page);
+  await page.locator('.zoom .key button.off').first().click();
+  await page.waitForTimeout(260);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(260);
+  // Deep-linking directly to the bottom-most chart also opens it completely in view.
+  const lastKey = await page.locator('.cell:not(.empty)').last().getAttribute('data-key');
+  await page.goto(url + '#' + encodeURIComponent(lastKey));
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.zoom').count(), 1, 'a hash link to the bottom-most chart opens it');
+  await checkZoomLayout(page);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(260);
+  await page.goto(url);
   await page.locator('.h').first().click();
   assert(await page.locator('.h.show .means').first().isVisible(), "a header's click shows what it means");
   await page.locator('.h').first().click();
@@ -184,6 +211,14 @@ async function checkZoomLayout(page) {
     const failures = [];
     if (title.bottom > key.top + 0.5) failures.push('title overlaps legend');
     if (frame.left < 0 || frame.top < 0 || frame.right > view.width + 0.5 || frame.bottom > view.height + 0.5) failures.push('panel leaves viewport: '+JSON.stringify({frame:{left:frame.left,right:frame.right,top:frame.top,bottom:frame.bottom},view,inner:{width:innerWidth,height:innerHeight},client:{width:document.documentElement.clientWidth,height:document.documentElement.clientHeight}}));
+    const bar = document.querySelector('.measures').getBoundingClientRect().bottom;
+    const available = document.documentElement.clientHeight - (bar + 4) - 6;
+    const headingH = z.querySelector('.heading').getBoundingClientRect().height;
+    const borderY = z.offsetHeight - z.clientHeight;
+    if (available >= headingH + 300 + borderY) {
+      if (z.scrollHeight > z.clientHeight + 1) failures.push('panel clips chart content vertically: '+JSON.stringify({clientHeight:z.clientHeight,scrollHeight:z.scrollHeight,available:Math.round(available),headingH:Math.round(headingH)}));
+      if (plot.top < frame.top - 0.5 || plot.bottom > frame.bottom + 0.5 || plot.bottom > view.height + 0.5) failures.push('plot extends past visible panel: '+JSON.stringify({plot:{top:Math.round(plot.top),bottom:Math.round(plot.bottom)},frame:{top:Math.round(frame.top),bottom:Math.round(frame.bottom)},viewH:view.height}));
+    }
     const plotTop = plot.top + Number(svg.querySelector('.cursor').getAttribute('y1')) * plot.height / Number(svg.getAttribute('height'));
     if (Math.max(title.bottom, key.bottom) > plotTop) failures.push('heading overlaps plot');
     const clipped = [...svg.querySelectorAll('text')].filter(text => {
