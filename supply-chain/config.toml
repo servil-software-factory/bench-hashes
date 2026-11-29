@@ -107,8 +107,16 @@ criteria = "agent-safe-to-deploy"
 version = "0.14.7"
 criteria = "agent-safe-to-deploy"
 
+[[exemptions.getrandom]]
+version = "0.4.3"
+criteria = "agent-safe-to-deploy"
+
 [[exemptions.libc]]
 version = "0.2.189"
+criteria = "agent-safe-to-deploy"
+
+[[exemptions.r-efi]]
+version = "6.0.0"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.ring]]

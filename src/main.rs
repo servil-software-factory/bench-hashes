@@ -450,6 +450,7 @@ const SHA2_SOURCE_INFO: &str = env!("SHA2_SOURCE_INFO");
 const RING_SOURCE_INFO: &str = env!("RING_SOURCE_INFO");
 const SHA1_CHECKED_SOURCE_INFO: &str = env!("SHA1_CHECKED_SOURCE_INFO");
 const SHA3_SOURCE_INFO: &str = env!("SHA3_SOURCE_INFO");
+const VERIFIED_GARBAGE_SOURCE_INFO: &str = env!("VERIFIED_GARBAGE_SOURCE_INFO");
 const BLAKE3_SERVIL_SOURCE_INFO: &str = env!("BLAKE3_SERVIL_SOURCE_INFO");
 /// BLAKE3-Servil's build version: its release, or "+dev" for newer, then
 /// what names this build's code; the library's own from BLAKE3 #328 on,
@@ -1562,10 +1563,14 @@ enum Algorithm {
     /// RustCrypto's SHA3-256 (the sha3 crate), with the ARMv8 SHA-3
     /// instructions where the CPU has them (keccak's run-time detection).
     Sha3_256,
+    /// pyca/verified-garbage's Lean-verified SHA-256 with run-time CPU dispatch.
+    Sha256Vg,
+    /// pyca/verified-garbage's Lean-verified SHA3-256 with run-time CPU dispatch.
+    Sha3_256Vg,
 }
 
 impl Algorithm {
-    const ALL: [Algorithm; 9] = [
+    const ALL: [Algorithm; 11] = [
         Algorithm::Blake3,
         Algorithm::Sha256,
         Algorithm::Sha1Dc,
@@ -1575,6 +1580,8 @@ impl Algorithm {
         Algorithm::Blake3Rayon,
         Algorithm::Blake3ServilMt,
         Algorithm::Sha3_256,
+        Algorithm::Sha256Vg,
+        Algorithm::Sha3_256Vg,
     ];
 
     /// Command-line key, as in `--contenders blake3,sha256-cc`.
@@ -1589,6 +1596,8 @@ impl Algorithm {
             Self::Blake3Rayon => "blake3-official-mt",
             Self::Blake3ServilMt => "blake3-servil-mt",
             Self::Sha3_256 => "sha3-256",
+            Self::Sha256Vg => "sha256-vg",
+            Self::Sha3_256Vg => "sha3-256-vg",
         }
     }
 
@@ -1657,7 +1666,9 @@ impl Algorithm {
             | Self::Blake3ServilSt
             | Self::Blake3Rayon
             | Self::Blake3ServilMt
-            | Self::Sha3_256 => Ok(()),
+            | Self::Sha3_256
+            | Self::Sha256Vg
+            | Self::Sha3_256Vg => Ok(()),
             Self::Sha256CommonCrypto => {
                 if cfg!(target_vendor = "apple") {
                     Ok(())
@@ -1679,6 +1690,8 @@ impl Algorithm {
             Self::Blake3Rayon => "BLAKE3 official mt",
             Self::Blake3ServilMt => "BLAKE3-Servil mt",
             Self::Sha3_256 => "SHA3-256",
+            Self::Sha256Vg => "SHA-256 VG",
+            Self::Sha3_256Vg => "SHA3-256 VG",
         }
     }
 
@@ -1699,6 +1712,8 @@ impl Algorithm {
             Self::Sha256CommonCrypto => "#0e9aa7",
             Self::Sha256Ring => "#c2410c",
             Self::Sha3_256 => "#db2777",
+            Self::Sha256Vg => "#b45309",
+            Self::Sha3_256Vg => "#9d174d",
         }
     }
 
@@ -1721,6 +1736,7 @@ impl Algorithm {
             Self::Blake3Rayon => BLAKE3_SOURCE_INFO,
             Self::Blake3ServilMt => BLAKE3_SERVIL_SOURCE_INFO,
             Self::Sha3_256 => SHA3_SOURCE_INFO,
+            Self::Sha256Vg | Self::Sha3_256Vg => VERIFIED_GARBAGE_SOURCE_INFO,
         }
     }
 
@@ -1733,7 +1749,9 @@ impl Algorithm {
             | Self::Sha1Dc
             | Self::Sha256CommonCrypto
             | Self::Sha256Ring
-            | Self::Sha3_256 => "single-threaded",
+            | Self::Sha3_256
+            | Self::Sha256Vg
+            | Self::Sha3_256Vg => "single-threaded",
             Self::Blake3ServilSt => "single-threaded; convenience::hash for one message after a gap and throughput::hash for one after another, throughput::hash_many for a batch, throughput::update_each per turn of pieces for many messages at once",
             Self::Blake3Rayon => "multithreaded; Hasher::update_rayon (per piece, for a stream) on Rayon's global pool, the crate's own multithreading as a program gets it by default: the tree splits recursively over the pool, and inputs under a few chunks stay on the caller's thread",
             Self::Blake3ServilMt => "multithreaded; throughput::hash_multithreaded for one message, throughput::hash_many_multithreaded for a batch; owned continuous loads, receiving, and a turn of many open messages' pieces through throughput::Pipeline, lent buffers through synchronous calls (many open messages' pieces through throughput::update_each): BLAKE3-Servil chooses when to wake its worker threads",
@@ -2562,7 +2580,7 @@ and, for the multithreaded contenders, as two programs at once
 
 Keys: blake3-servil-st, blake3-servil-mt, sha256, sha256-ring,
       blake3-official, blake3-official-mt,
-      sha1dc, sha256-cc, sha3-256
+      sha1dc, sha256-cc, sha3-256, sha256-vg, sha3-256-vg
 
 A run takes under a minute (the default contenders) or two (--all): every
 point, to 128 MiB inputs and batches of 262144 messages, 96 rounds, each
@@ -4696,6 +4714,16 @@ fn one_message_call(algorithm: Algorithm) -> fn(&[blake3_servil::throughput::Blo
         Algorithm::Sha3_256 => {
             |blocks, len| use_digest(&sha3::Sha3_256::digest(&Block::bytes(blocks)[..len]))
         }
+        Algorithm::Sha256Vg => |blocks, len| {
+            use_digest(&verified_garbage::hashes::sha256::Sha256::digest(
+                &Block::bytes(blocks)[..len],
+            ))
+        },
+        Algorithm::Sha3_256Vg => |blocks, len| {
+            use_digest(&verified_garbage::hashes::sha3::Sha3_256::digest(
+                &Block::bytes(blocks)[..len],
+            ))
+        },
         Algorithm::Sha1Dc => |blocks, len| {
             use_digest(sha1_checked::Sha1::try_digest(&Block::bytes(blocks)[..len]).hash())
         },
@@ -4757,7 +4785,7 @@ fn hash_batch(
             }
         };
     }
-    each_contender!(0 1 2 3 4 5 6 7 8)
+    each_contender!(0 1 2 3 4 5 6 7 8 9 10)
 }
 
 /// One cell's timed batches: contender `A` (its place in Algorithm::ALL)
@@ -5020,6 +5048,20 @@ fn hash_messages(
                 let digest: [u8; 32] = sha3::Sha3_256::digest(m).into();
                 digest
             },
+            consume,
+        ),
+        Algorithm::Sha256Vg => each_message(
+            input,
+            message_len,
+            iterations,
+            verified_garbage::hashes::sha256::Sha256::digest,
+            consume,
+        ),
+        Algorithm::Sha3_256Vg => each_message(
+            input,
+            message_len,
+            iterations,
+            verified_garbage::hashes::sha3::Sha3_256::digest,
             consume,
         ),
         Algorithm::Sha1Dc => each_message(
@@ -5448,6 +5490,38 @@ fn hash_interleaved(
                 per_piece(|h: &mut sha3::Sha3_256, p| sha3::Digest::update(h, p)),
             ),
             per_message(sha3::Sha3_256::new, |h| -> [u8; 32] { h.finalize().into() }),
+            consume,
+        ),
+        Algorithm::Sha256Vg => each_interleaved(
+            key,
+            spec,
+            input,
+            budget,
+            iterations,
+            verified_garbage::hashes::sha256::Sha256::default,
+            read_into_buffer(
+                spec,
+                per_piece(|h: &mut verified_garbage::hashes::sha256::Sha256, p| h.update(p)),
+            ),
+            per_message(verified_garbage::hashes::sha256::Sha256::default, |h| {
+                h.finalize()
+            }),
+            consume,
+        ),
+        Algorithm::Sha3_256Vg => each_interleaved(
+            key,
+            spec,
+            input,
+            budget,
+            iterations,
+            verified_garbage::hashes::sha3::Sha3_256::default,
+            read_into_buffer(
+                spec,
+                per_piece(|h: &mut verified_garbage::hashes::sha3::Sha3_256, p| h.update(p)),
+            ),
+            per_message(verified_garbage::hashes::sha3::Sha3_256::default, |h| {
+                h.finalize()
+            }),
             consume,
         ),
     }
@@ -5935,6 +6009,30 @@ fn hash_tree_layer(
                     .chain_update(m)
                     .finalize()
                     .into()
+            },
+            consume,
+        ),
+        Algorithm::Sha256Vg => each_message(
+            input,
+            message_len,
+            1,
+            |m| {
+                let mut h = verified_garbage::hashes::sha256::Sha256::default();
+                h.update(&prefix);
+                h.update(m);
+                h.finalize()
+            },
+            consume,
+        ),
+        Algorithm::Sha3_256Vg => each_message(
+            input,
+            message_len,
+            1,
+            |m| {
+                let mut h = verified_garbage::hashes::sha3::Sha3_256::default();
+                h.update(&prefix);
+                h.update(m);
+                h.finalize()
             },
             consume,
         ),
@@ -10395,6 +10493,14 @@ mod correctness_tests {
             ),
             (
                 Algorithm::Sha3_256,
+                "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
+            ),
+            (
+                Algorithm::Sha256Vg,
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                Algorithm::Sha3_256Vg,
                 "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
             ),
         ] {

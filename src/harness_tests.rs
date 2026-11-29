@@ -325,11 +325,12 @@ fn a_merkle_tree_has_the_root_of_its_layers_hashed_node_by_node() {
                 Algorithm::Blake3 | Algorithm::Blake3ServilSt | Algorithm::Blake3ServilMt => {
                     &blake3_root
                 }
-                Algorithm::Sha256 | Algorithm::Sha256Ring | Algorithm::Sha256CommonCrypto => {
-                    &sha256_root
-                }
+                Algorithm::Sha256
+                | Algorithm::Sha256Ring
+                | Algorithm::Sha256CommonCrypto
+                | Algorithm::Sha256Vg => &sha256_root,
                 Algorithm::Sha1Dc => &sha1_root,
-                Algorithm::Sha3_256 => &sha3_root,
+                Algorithm::Sha3_256 | Algorithm::Sha3_256Vg => &sha3_root,
                 Algorithm::Blake3Rayon => {
                     unreachable!("{} takes no part in a Merkle tree", algorithm.key())
                 }

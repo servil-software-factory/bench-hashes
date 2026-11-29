@@ -37,6 +37,7 @@ fn main() {
     emit_required_package("SHA2_SOURCE_INFO", &lock, "sha2");
     emit_required_package("SHA1_CHECKED_SOURCE_INFO", &lock, "sha1-checked");
     emit_required_package("SHA3_SOURCE_INFO", &lock, "sha3");
+    emit_required_package("VERIFIED_GARBAGE_SOURCE_INFO", &lock, "verified-garbage");
     emit_required_package("RING_SOURCE_INFO", &lock, "ring");
     emit_servil_package(&lock);
     emit_clocks_package(&lock);

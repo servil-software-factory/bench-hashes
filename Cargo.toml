@@ -25,6 +25,11 @@ default-features = false
 version = "0.11"
 default-features = false
 
+# pyca/verified-garbage: Lean-verified Rust + assembly SHA-256 and SHA3-256.
+[dependencies.verified-garbage]
+git = "https://github.com/pyca/verified-garbage"
+rev = "4d377d816f6d2920de6ba09db61921c40b7a46cc"
+
 # SHA-256 through BoringSSL's assembly (OpenSSL lineage), which pipelines
 # the next block's message schedule under the current block's rounds.
 [dependencies.ring]

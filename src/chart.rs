@@ -34,10 +34,10 @@ pub fn from_samples(path: &str) -> Option<String> {
     const FAMILIES: [(&str, &[&str], &str); 3] = [
         (
             "SHA-256",
-            &["sha256", "sha256-ring", "sha256-cc"],
+            &["sha256", "sha256-ring", "sha256-cc", "sha256-vg"],
             "#c2410c",
         ),
-        ("SHA3-256", &["sha3-256"], "#db2777"),
+        ("SHA3-256", &["sha3-256", "sha3-256-vg"], "#db2777"),
         ("SHA-1", &["sha1dc"], "#8a7a1e"),
     ];
     let file = read_samples(path);
