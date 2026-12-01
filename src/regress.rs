@@ -1081,6 +1081,22 @@ pub(crate) fn regress_command(arguments: &[String]) -> i32 {
             println!("regress: REGRESSION: Pipeline cold create/drop lifecycle regressed");
         }
     }
+    let measures_servil_st = pairs_means
+        .keys()
+        .any(|k| k.starts_with("blake3-servil-st|"));
+    if only.is_none() && measures_servil_st {
+        if let (Some(old_probe), Some(new_probe)) = (
+            find_default_profile_probe(&old_exes[0]),
+            find_default_profile_probe(&new_exes[0]),
+        ) {
+            if !run_default_profile_check(&old_probe, &new_probe) {
+                slower += 1;
+                println!(
+                    "regress: REGRESSION: default-profile (lto=false) cross-crate call regressed"
+                );
+            }
+        }
+    }
     println!("{power}");
     i32::from(slower > 0)
 }
@@ -1206,6 +1222,142 @@ fn run_pipeline_lifecycle_check(old_exes: &[String], new_exes: &[String]) -> boo
         );
         true
     }
+}
+
+const DEFAULT_PROFILE_PAIRS: usize = 4;
+const DEFAULT_PROFILE_MARGIN_PERMILLE: u64 = 50;
+
+fn find_default_profile_probe(exe: &str) -> Option<String> {
+    let p = std::path::Path::new(exe);
+    let sibling = p.with_file_name("default-profile-probe");
+    let target_probe = p
+        .parent()
+        .and_then(|d| d.parent())
+        .map(|d| d.join("release-nolto").join("default-profile-probe"));
+    // `check` relinks layouts into `<side>/layouts/<side>-N` beside `<side>/target/`.
+    let layout_probe = p.parent().and_then(|d| d.parent()).map(|d| {
+        d.join("target")
+            .join("release-nolto")
+            .join("default-profile-probe")
+    });
+    for cand in [Some(sibling), target_probe, layout_probe]
+        .into_iter()
+        .flatten()
+    {
+        if cand.is_file()
+            && std::process::Command::new(&cand)
+                .arg("--check")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return Some(cand.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn run_default_profile_once(
+    probe: &str,
+    side: &str,
+) -> std::collections::BTreeMap<String, (u64, u64)> {
+    let out = std::process::Command::new(probe)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap_or_else(|e| panic!("regress: {side} {probe}: {e}"));
+    assert!(
+        out.status.success(),
+        "regress: {side} {probe} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    let mut map = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() == 4 {
+            let key = format!("{}|{}", cols[0], cols[1]);
+            let ns: u64 = cols[2].parse().expect("ns_per_1000");
+            let cyc: u64 = cols[3].parse().expect("cyc_per_1000");
+            map.insert(key, (ns, cyc));
+        }
+    }
+    assert!(
+        !map.is_empty(),
+        "regress: {side} {probe} emitted no measurements"
+    );
+    map
+}
+
+fn judge_default_profile_pairs(pairs: &[(u64, u64)]) -> bool {
+    !pairs.is_empty()
+        && pairs.iter().all(|&(o, n)| {
+            o > 0
+                && u128::from(n) * 1000
+                    >= u128::from(o) * u128::from(1000 + DEFAULT_PROFILE_MARGIN_PERMILLE)
+        })
+}
+
+/// Compare cross-crate `convenience::hash`, `throughput::hash`, and
+/// `TreeHasher::new(Mode::Plain).hash` under Cargo's default `lto = false`
+/// profile across alternating runs, flagging any cell `>= +5%` slower in
+/// every pair.
+fn run_default_profile_check(old_probe: &str, new_probe: &str) -> bool {
+    let mut cell_ns: std::collections::BTreeMap<String, Vec<(u64, u64)>> =
+        std::collections::BTreeMap::new();
+    let mut cell_cyc: std::collections::BTreeMap<String, Vec<(u64, u64)>> =
+        std::collections::BTreeMap::new();
+    for pair in 0..DEFAULT_PROFILE_PAIRS {
+        let (o_map, n_map) = if pair % 2 == 0 {
+            let o = run_default_profile_once(old_probe, "old");
+            (o, run_default_profile_once(new_probe, "new"))
+        } else {
+            let n = run_default_profile_once(new_probe, "new");
+            (run_default_profile_once(old_probe, "old"), n)
+        };
+        for (k, &(o_ns, o_cyc)) in &o_map {
+            if let Some(&(n_ns, n_cyc)) = n_map.get(k) {
+                cell_ns.entry(k.clone()).or_default().push((o_ns, n_ns));
+                if o_cyc > 0 && n_cyc > 0 {
+                    cell_cyc.entry(k.clone()).or_default().push((o_cyc, n_cyc));
+                }
+            }
+        }
+    }
+    let mut ok = true;
+    let mut parts = Vec::new();
+    for (k, ns_pairs) in &cell_ns {
+        let cyc_pairs = cell_cyc.get(k).filter(|v| v.len() == ns_pairs.len());
+        let regressed = match cyc_pairs {
+            Some(cp) => judge_default_profile_pairs(cp),
+            None => judge_default_profile_pairs(ns_pairs),
+        };
+        let o_ns =
+            median_u64(&ns_pairs.iter().map(|&(o, _)| o).collect::<Vec<_>>()) as f64 / 1000.0;
+        let n_ns =
+            median_u64(&ns_pairs.iter().map(|&(_, n)| n).collect::<Vec<_>>()) as f64 / 1000.0;
+        let metric = if let Some(cp) = cyc_pairs {
+            let o_c = median_u64(&cp.iter().map(|&(o, _)| o).collect::<Vec<_>>()) as f64 / 1000.0;
+            let n_c = median_u64(&cp.iter().map(|&(_, n)| n).collect::<Vec<_>>()) as f64 / 1000.0;
+            let pct = (n_c / o_c - 1.0) * 100.0;
+            format!("{o_c:.0}->{n_c:.0} cyc ({pct:+.1}%)")
+        } else {
+            let pct = (n_ns / o_ns - 1.0) * 100.0;
+            format!("{o_ns:.1}->{n_ns:.1} ns ({pct:+.1}%)")
+        };
+        if regressed {
+            ok = false;
+            println!("  SLOWER blake3-servil-st|default-profile|{k}: {metric}");
+        }
+        parts.push(format!("{k}={metric}"));
+    }
+    println!(
+        "regress: default-profile (lto=false, {DEFAULT_PROFILE_PAIRS} pairs): {}",
+        parts.join(", ")
+    );
+    ok
 }
 
 /// The cells whose instructions a unit moved beyond INSTRUCTIONS_MARGIN_
@@ -1350,5 +1502,22 @@ mod tests {
                 rss_higher: true,
             }
         );
+    }
+
+    #[test]
+    fn default_profile_judge_catches_consistent_regressions() {
+        // 1. Level or < +5% passes.
+        assert!(!judge_default_profile_pairs(&[(250_000, 260_000); 4]));
+        // 2. Single noisy pair does not fail when other pairs are level.
+        assert!(!judge_default_profile_pairs(&[
+            (250_000, 410_000),
+            (250_000, 252_000),
+            (250_000, 251_000),
+            (250_000, 250_000),
+        ]));
+        // 3. Consistent missing-#[inline] regression (+64% in every pair) fails.
+        assert!(judge_default_profile_pairs(&[(250_000, 410_000); 4]));
+        // 4. Empty pairs never fail.
+        assert!(!judge_default_profile_pairs(&[]));
     }
 }

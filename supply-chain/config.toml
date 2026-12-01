@@ -63,6 +63,10 @@ audit-as-crates-io = true
 criteria = "agent-safe-to-deploy"
 dev-criteria = "agent-safe-to-run"
 
+[policy.default-profile-probe]
+criteria = "agent-safe-to-deploy"
+dev-criteria = "agent-safe-to-run"
+
 [[exemptions.blake3]]
 version = "1.8.7"
 criteria = "agent-safe-to-deploy"

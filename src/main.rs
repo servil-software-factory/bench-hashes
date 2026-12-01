@@ -170,10 +170,10 @@ const NONSTOP_TRAIN: Train = Train {
 };
 
 /// Points on the one-message axis, and on each many-messages axis.
-const INPUT_COUNT: usize = 28;
+const INPUT_COUNT: usize = 29;
 const BATCH_COUNT: usize = 24;
 /// Points on the continuous axes: message lengths, and messages per batch.
-const CONTINUOUS_MESSAGE_COUNT: usize = 13;
+const CONTINUOUS_MESSAGE_COUNT: usize = 16;
 const CONTINUOUS_BATCH_COUNT: usize = 7;
 /// Points on the axis of batches of 4 KiB messages (FROZEN.md).
 const LONG_BATCH_COUNT: usize = 4;
@@ -463,8 +463,10 @@ const BLAKE3_SERVIL_VERSION: &str = env!("BLAKE3_SERVIL_VERSION_BEFORE_328");
 const CLOCKS_SOURCE_INFO: &str = env!("CLOCKS_SOURCE_INFO");
 
 /*
- * Every power of two from 64 B to 128 MiB, plus 3 KiB and 3 MiB. Between
- * 64 B and 1 KiB BLAKE3 is inside one chunk; from 2 KiB to 16 KiB its SIMD
+ * 32 B and every power of two from 64 B to 128 MiB, plus 3 KiB, 3 MiB,
+ * and non-power-of-two partial-chunk sizes. 32 B exercises the single-block
+ * partial-block padding path; between 64 B and 1 KiB BLAKE3 is inside one
+ * chunk; from 2 KiB to 16 KiB its SIMD
  * paths fill up (4-way NEON at 4 KiB, a sixteen-lane SME2 group at 16
  * KiB); above that the bulk rate settles. 3 KiB is where BLAKE3-Servil's integer
  * + NEON hybrid kernels first overtake hardware SHA-256: one chunk on the
@@ -509,6 +511,7 @@ const CLOCKS_SOURCE_INFO: &str = env!("CLOCKS_SOURCE_INFO");
  * the multithreaded batch calls levelling out.
  */
 const POINTS: [Point; POINT_COUNT] = [
+    Point::one("32 B", 32),
     Point::one("64 B", 64),
     Point::one("128 B", 128),
     Point::one("256 B", 256),
@@ -568,6 +571,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many_long("16", 16),
     Point::many_long("64", 64),
     Point::many_long("256", 256),
+    Point::one("32 B", 32).idle(),
     Point::one("64 B", 64).idle(),
     Point::one("128 B", 128).idle(),
     Point::one("256 B", 256).idle(),
@@ -620,6 +624,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many("65536", 65536).idle(),
     Point::many("131072", 131072).idle(),
     Point::many("262144", 262144).idle(),
+    Point::one("32 B", 32).brief_idle(),
     Point::one("64 B", 64).brief_idle(),
     Point::one("128 B", 128).brief_idle(),
     Point::one("256 B", 256).brief_idle(),
@@ -672,6 +677,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many("65536", 65536).brief_idle(),
     Point::many("131072", 131072).brief_idle(),
     Point::many("262144", 262144).brief_idle(),
+    Point::one("32 B", 32).controlled_idle(),
     Point::one("64 B", 64).controlled_idle(),
     Point::one("128 B", 128).controlled_idle(),
     Point::one("256 B", 256).controlled_idle(),
@@ -724,6 +730,10 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many("65536", 65536).controlled_idle(),
     Point::many("131072", 131072).controlled_idle(),
     Point::many("262144", 262144).controlled_idle(),
+    // 32 B covers the single-block partial-block padding path; 1500 B (Ethernet
+    // MTU, tail 28 B) and 3839 B (3 chunks + 767 B, tail 63 B) cover hot
+    // partial-chunk + partial-block paths (Zooko, December 1, 2026).
+    Point::continuous("32 B", 32),
     Point::continuous("64 B", 64),
     // 128 B and 512 B too: the stream's kernels for tasks of one member
     // length run at 64 B, 128 B, 256 B, 512 B and 1 KiB (Zooko, October 26;
@@ -732,6 +742,8 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::continuous("256 B", 256),
     Point::continuous("512 B", 512),
     Point::continuous("1 KiB", 1024),
+    Point::continuous("1500 B", 1500),
+    Point::continuous("3839 B", 3839),
     Point::continuous("4 KiB", 4 * 1024),
     Point::continuous("16 KiB", 16 * 1024),
     Point::continuous("64 KiB", 64 * 1024),
@@ -747,11 +759,14 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::continuous_batch("4096", 4096),
     Point::continuous_batch("16384", 16384),
     Point::continuous_batch("65536", 65536),
+    Point::lent("32 B", 32),
     Point::lent("64 B", 64),
     Point::lent("128 B", 128),
     Point::lent("256 B", 256),
     Point::lent("512 B", 512),
     Point::lent("1 KiB", 1024),
+    Point::lent("1500 B", 1500),
+    Point::lent("3839 B", 3839),
     Point::lent("4 KiB", 4 * 1024),
     Point::lent("16 KiB", 16 * 1024),
     Point::lent("64 KiB", 64 * 1024),
@@ -10453,11 +10468,11 @@ mod correctness_tests {
                 .iter()
                 .map(|p| p.bytes)
                 .collect::<Vec<_>>(),
-            [64, 128, 256, 512, 1024]
+            [32, 64, 128, 256, 512, 1024, 1500, 3839]
                 .into_iter()
                 .chain((3..11).map(|k| 64 << (2 * k)))
                 .collect::<Vec<_>>(),
-            "the continuous messages: every member kernel's length to 1 KiB, then factors of four"
+            "the continuous messages: 32 B, every member kernel's length to 1 KiB, 1500 B and 3839 B partial chunks, then factors of four"
         );
         for (k, point) in POINTS[UseCase::ContinuousBatches.points()]
             .iter()

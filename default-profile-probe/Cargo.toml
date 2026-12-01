@@ -1,0 +1,9 @@
+[package]
+name = "default-profile-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+blake3-servil = { git = "https://github.com/servil-software-factory/BLAKE3", rev = "15ad383b5c9f849c548940b2181df66212a295cf" }
+clocks = { path = "../clocks" }

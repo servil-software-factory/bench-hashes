@@ -19,7 +19,11 @@ def package(name, folder=None, source=None):
             "manifest_path": str(place / "Cargo.toml")}
 
 
-OURS = [package("bench-hashes", "."), package("clocks", "clocks")]
+OURS = [
+    package("bench-hashes", "."),
+    package("clocks", "clocks"),
+    package("default-profile-probe", "default-profile-probe"),
+]
 OUR_IDS = [p["id"] for p in OURS]
 
 
@@ -39,19 +43,19 @@ class Strangers(unittest.TestCase):
         self.assertTrue(any("copied 1.0.0 is taken by path" in w for w in wrong), wrong)
 
     def test_an_expected_name_in_another_folder_is_a_stranger(self):
-        wrong = policy.strangers({"packages": [OURS[0], package("clocks", "copy/clocks")], "workspace_members": OUR_IDS}, root=ROOT)
+        wrong = policy.strangers({"packages": [OURS[0], package("clocks", "copy/clocks"), OURS[2]], "workspace_members": OUR_IDS}, root=ROOT)
         self.assertEqual(len(wrong), 2)
         self.assertIn("clocks 1.0.0 is taken by path, from copy/clocks/", wrong[0])
         self.assertIn("expected crate clocks at clocks/Cargo.toml is absent", wrong[1])
 
     def test_another_name_in_an_expected_folder_is_a_stranger(self):
         other = package("other", "clocks")
-        wrong = policy.strangers({"packages": [OURS[0], other], "workspace_members": [OURS[0]["id"], other["id"]]}, root=ROOT)
+        wrong = policy.strangers({"packages": [OURS[0], other, OURS[2]], "workspace_members": [OURS[0]["id"], other["id"], OURS[2]["id"]]}, root=ROOT)
         self.assertTrue(any("other 1.0.0 is taken by path, from clocks/" in w for w in wrong), wrong)
         self.assertTrue(any("expected crate clocks at clocks/Cargo.toml is absent" in w for w in wrong), wrong)
 
     def test_a_missing_crate_is_said(self):
-        wrong = policy.strangers({"packages": [OURS[0]], "workspace_members": [OURS[0]["id"]]}, root=ROOT)
+        wrong = policy.strangers({"packages": [OURS[0], OURS[2]], "workspace_members": [OURS[0]["id"], OURS[2]["id"]]}, root=ROOT)
         self.assertTrue(any("expected crate clocks at clocks/Cargo.toml is absent" in w for w in wrong), wrong)
 
 

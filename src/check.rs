@@ -1064,6 +1064,12 @@ fn named_for_provenance(exe: &Path) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let named = dir.join("bench-hashes");
     std::fs::copy(exe, &named).unwrap_or_else(|e| panic!("{}: {e}", named.display()));
+    let probe = exe.with_file_name("default-profile-probe");
+    if probe.is_file() {
+        let named_probe = dir.join("default-profile-probe");
+        std::fs::copy(&probe, &named_probe)
+            .unwrap_or_else(|e| panic!("{}: {e}", named_probe.display()));
+    }
     eprintln!("build-against: {}", line.trim_end());
     named
 }
@@ -1161,6 +1167,38 @@ pub fn build_against(checkout: &Path, bench: &Path, target: &Path, name: &str) -
     );
     let exe = target.join("release").join("bench-hashes");
     require_sme2_kernel(&exe);
+    // Also build the lightweight default-profile (`lto = false`) cross-crate
+    // probe beside `bench-hashes` when present in this bench checkout.
+    if copy.join("default-profile-probe").is_dir() {
+        let out = Command::new("cargo")
+            .args([
+                "--config",
+                &patch_fork,
+                "build",
+                "--profile",
+                "release-nolto",
+                "-p",
+                "default-profile-probe",
+                "--locked",
+                "--quiet",
+            ])
+            .current_dir(&copy)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("BENCH_HASHES_CHECKOUT", bench)
+            .env("BENCH_HASHES_FORK", checkout)
+            .output()
+            .expect("cargo runs");
+        assert!(
+            out.status.success(),
+            "check: {name}: building default-profile-probe against BLAKE3-Servil at {}:\n{}",
+            &commit[..12],
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let probe_src = target.join("release-nolto").join("default-profile-probe");
+        let probe_dst = exe.with_file_name("default-profile-probe");
+        std::fs::copy(&probe_src, &probe_dst)
+            .unwrap_or_else(|e| panic!("{}: {e}", probe_dst.display()));
+    }
     exe
 }
 

@@ -27,10 +27,11 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The two crates this repository holds, by package name and folder inside ROOT.
+# The workspace crates this repository holds, by package name and folder inside ROOT.
 OURS = {
     "bench-hashes": ".",
     "clocks": "clocks",
+    "default-profile-probe": "default-profile-probe",
 }
 
 
