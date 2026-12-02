@@ -64,11 +64,23 @@ criteria = "agent-safe-to-deploy"
 version = "0.11.3"
 notes = "Full line-by-line review of src/{lib,digest,mac,xof_fixed,block_api.rs,block_api/*,buffer_macros/*}.rs (no_std, forbid(unsafe_code), no build.rs). Pure cryptographic digest/MAC traits, macros, and wrappers; MAC comparison delegates to ctutils::CtEq with ZeroizeOnDrop."
 
+[[audits.find-msvc-tools]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+version = "0.1.11"
+notes = "Full line-by-line review of Cargo.toml and all 10 src/*.rs files (2,809 LOC, build = false, zero external deps). Build-time MSVC/SDK discovery only: non-Windows path is pure safe Rust checking VCINSTALLDIR/VSINSTALLDIR/PATH; Windows path wraps read-only HKLM registry queries (KEY_READ, checked even UTF-16 lengths), VS SetupConfiguration COM/vswhere discovery, and compile-time-checked kernel32 GetMachineTypeAttributes. Zero network, zero FS writes. Minor non-blocking notes: BStr::to_osstring passes pointer to slice::from_raw_parts without null check on len==0, and LibraryHandle intentionally does not FreeLibrary kernel32.dll."
+
 [[audits.getrandom]]
 who = "Devon Jonte (AI coding agent)"
 criteria = "agent-safe-to-deploy"
 version = "0.2.17"
 notes = "Line-by-line review of Cargo.toml and all 24 src/*.rs files (1,739 LOC, #![no_std], build = false). Thin OS CSPRNG bindings: Linux/Android SYS_getrandom with sys_fill_exact EINTR/short-read handling and /dev/urandom fallback only after POLLIN on /dev/random (O_CLOEXEC, pthread_mutex_t); macOS/OpenBSD getentropy in 256-byte chunks; Windows BCryptGenRandom in u32::MAX chunks; NetBSD Release/Acquire Weak dlsym or KERN_ARND; Solaris GRND_RANDOM; rdrand CPUID/AMD-family-17h/self_test checks. No network, no unexpected I/O, sound MaybeUninit initialization contract."
+
+[[audits.getrandom]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+version = "0.4.3"
+notes = "Full line-by-line review of Cargo.toml, build.rs (11 LOC, reads only CARGO_CFG_SANITIZE for getrandom_msan), and all 36 src/**/*.rs files (2,758 LOC, #![no_std]). Thin OS CSPRNG bindings with sound MaybeUninit<u8> initialization contract and split_at_mut_checked / EINTR loops: Linux/Android getrandom/linux_raw syscalls and /dev/urandom fallback (POLLIN on /dev/random, O_CLOEXEC, futex Acquire/Release); macOS/OpenBSD getentropy (256 B chunks); Windows ProcessPrng (raw-dylib bcryptprimitives, checks TRUE) and RtlGenRandom (i32::MAX chunks); x86 rdrand (excludes pre-Zen AMD <0x17, self-test); aarch64 rndr (FEAT_RNG check, NZCV==0); UEFI EFI_RNG_PROTOCOL; WASIp1/p2/p3 and wasm_js. Zero network or unrelated I/O."
 
 [[audits.hybrid-array]]
 who = "Devon Jonte <devonjonte@users.noreply.github.com>"
@@ -82,6 +94,12 @@ criteria = "agent-safe-to-deploy"
 version = "0.2.2"
 notes = "Full line-by-line review of src/{lib,backends,consts,types}.rs and src/backends/{soft,simd,aarch64_sha3}.rs (664 lines, no_std, no build.rs). Safe software/SIMD Keccak-p plus aarch64 FEAT_SHA3 intrinsics gated behind cpufeatures InitToken with round_count <= 24 check."
 
+[[audits.r-efi]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+version = "6.0.0"
+notes = 'Full review of Cargo.toml (build = false, #![no_std], zero runtime deps) and all 55 src/**/*.rs files (9,953 LOC). Pure UEFI Reference Specification C-ABI #[repr(C)] structs, GUID constants, and unsafe extern "efiapi" function-pointer prototypes. Zero extern link blocks, zero inline asm, zero network/FS/OS code. Only two non-test unsafe blocks exist in the crate (Guid::from_bytes and Guid::as_bytes in src/base.rs), both sound transmutes on #[repr(C, align(4))] 16-byte all-byte-array Guid with zero padding.'
+
 [[audits.sha1]]
 who = "Devon Jonte <devonjonte@users.noreply.github.com>"
 criteria = "agent-safe-to-deploy"
@@ -93,6 +111,12 @@ who = "Devon Jonte <devonjonte@users.noreply.github.com>"
 criteria = "agent-safe-to-deploy"
 version = "0.10.0"
 notes = "Full line-by-line review of src/{lib,compress,ubc_check}.rs (no_std, no build.rs). Pure-Rust port of Marc Stevens's SHA-1DC collision detection with one unsafe layout cast (&[GenericArray<u8, U64>] to &[[u8; 64]], identical size/align 1) and checked two-block padding."
+
+[[audits.sha2]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+delta = "0.10.9 -> 0.11.0"
+notes = "Full line-by-line shipped-code delta review of Cargo.toml and all 27 changed src/**/*.rs files off upstream 0.10.9 (#![no_std], build = false). Migrates to digest 0.11 block_api with ZeroizeOnDrop and SerializableState, replaces aarch64 inline-asm polyfills with stdarch sha2/sha3 intrinsics behind cpufeatures runtime detection, adds unrolled soft compression (in-bounds K32/K64 reads) and wasm32 simd128 compression (exact 64B/128B block and K32/K64 bounds), and adds opt-in nightly riscv-zknh backend. Non-blocking notes: opt-in riscv-zknh load_unaligned_block performs same-word aligned inline-asm over-reads outside Rust allocation provenance, and manual opt-in cfgs sha2_256_backend=aarch64-sha2 / sha2_512_backend=x86-avx2 have compile-error signature typos (unreachable on default builds)."
 
 [[audits.sha3]]
 who = "Devon Jonte <devonjonte@users.noreply.github.com>"
@@ -111,6 +135,12 @@ who = "Devon Jonte <devonjonte@users.noreply.github.com>"
 criteria = "agent-safe-to-deploy"
 delta = "0.9.4 -> 0.9.5"
 notes = "Doc-comment and Cargo.toml metadata changes only; zero executable code changes."
+
+[[audits.wasi]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+version = "0.11.1+wasi-snapshot-preview1"
+notes = 'Full line-by-line review of Cargo.toml and src/{lib,lib_generated}.rs (2,413 LOC, #![no_std], build = false, zero runtime deps). Generated WASI snapshot preview1 FFI bindings: all syscall wrappers are pub unsafe fn forwarding to #[link(wasm_import_module = "wasi_snapshot_preview1")] extern "C" with MaybeUninit out-params read only on ret == 0; transparent enum wrappers have private inner fields (Errno::name/message rely on host returning valid WASI errno 0..=76 per unsafe ABI). Zero native execution, network, or FS logic.'
 
 [[audits.windows-targets]]
 who = "Devon Jonte (AI coding agent)"
