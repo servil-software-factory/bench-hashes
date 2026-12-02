@@ -11,7 +11,9 @@ jobs:
         # blake3-servil 0.8).
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Fat-LTO release nextest builds on hosted macos-latest take 31-38 min
+    # since verified-garbage joined the contender set.
+    timeout-minutes: 60
     env:
       # Line tables name the code in a stack trace; the code is the same.
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
