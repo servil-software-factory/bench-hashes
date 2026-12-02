@@ -103,10 +103,6 @@ criteria = "agent-safe-to-deploy"
 version = "0.8.23"
 criteria = "agent-safe-to-deploy"
 
-[[exemptions.find-msvc-tools]]
-version = "0.1.11"
-criteria = "agent-safe-to-deploy"
-
 [[exemptions.generic-array]]
 version = "0.14.7"
 criteria = "agent-safe-to-deploy"
@@ -125,10 +121,6 @@ criteria = "agent-safe-to-deploy"
 
 [[exemptions.ring]]
 version = "0.17.14"
-criteria = "agent-safe-to-deploy"
-
-[[exemptions.sha2]]
-version = "0.11.0"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.wasi]]

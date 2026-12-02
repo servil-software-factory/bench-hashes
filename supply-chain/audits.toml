@@ -64,6 +64,12 @@ criteria = "agent-safe-to-deploy"
 version = "0.11.3"
 notes = "Full line-by-line review of src/{lib,digest,mac,xof_fixed,block_api.rs,block_api/*,buffer_macros/*}.rs (no_std, forbid(unsafe_code), no build.rs). Pure cryptographic digest/MAC traits, macros, and wrappers; MAC comparison delegates to ctutils::CtEq with ZeroizeOnDrop."
 
+[[audits.find-msvc-tools]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+version = "0.1.16"
+notes = "Full line-by-line review of Cargo.toml (build = false, zero dependencies) and all 11 src/*.rs files (2,956 LOC) with independent cross-family adversarial review (claude-fable-5.2). Fixes the 0.1.11 null empty BSTR UB (src/com.rs) and COM IEnumSetupInstances::Next infinite loop (src/setup_config.rs, src/vs_instances.rs; cc-rs#2119). Zero memory unsafety, UB, or security vulnerabilities. Non-blocking caveat noted: legacy HKLM RegEnumKeyExW iterator in src/registry.rs can spin up to 2^32 calls if a key vanishes mid-enumeration in find_old_msbuild."
+
 [[audits.getrandom]]
 who = "Devon Jonte (AI coding agent)"
 criteria = "agent-safe-to-deploy"
@@ -93,6 +99,12 @@ who = "Devon Jonte <devonjonte@users.noreply.github.com>"
 criteria = "agent-safe-to-deploy"
 version = "0.10.0"
 notes = "Full line-by-line review of src/{lib,compress,ubc_check}.rs (no_std, no build.rs). Pure-Rust port of Marc Stevens's SHA-1DC collision detection with one unsafe layout cast (&[GenericArray<u8, U64>] to &[[u8; 64]], identical size/align 1) and checked two-block padding."
+
+[[audits.sha2]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+version = "0.11.3"
+notes = "Full line-by-line review of Cargo.toml (build = false, no proc macros) and all 27 src/**/*.rs files (3,510 LOC) with independent cross-family adversarial review (claude-fable-5.2). Fixes all 0.11.0 blockers: aarch64_be endianness (RustCrypto/hashes#957), riscv_zknh wrapping_sub/ptr::add GEP UB (#879/#929), and manual-backend cfg signatures (#948/#958). All FIPS 180-4 constants, soft, x86 SHA-NI/AVX2, aarch64 SHA2/SHA3, LoongArch64, wasm32, and RISC-V compact paths verified sound. Non-blocking caveats noted: src/sha512/riscv_zknh/unroll.rs:15 combines #[inline(always)] with #[target_feature] (fails closed at compile time only on opt-in nightly riscv-zknh builds); hazmat block_api::deserialize accepts unchecked block_len."
 
 [[audits.sha3]]
 who = "Devon Jonte <devonjonte@users.noreply.github.com>"
