@@ -4774,7 +4774,32 @@ thread_local! {
  * hashes the messages one call each through its plain entry point. The
  * contender must take part in the point's use case.
  */
+#[cfg(not(test))]
 fn hash_batch(
+    algorithm: Algorithm,
+    input: &[u8],
+    point: Point,
+    iterations: usize,
+    consume: impl FnMut(&[u8]),
+) {
+    hash_batch_dispatch(algorithm, input, point, iterations, consume)
+}
+
+#[cfg(test)]
+fn hash_batch(
+    algorithm: Algorithm,
+    input: &[u8],
+    point: Point,
+    iterations: usize,
+    mut consume: impl FnMut(&[u8]),
+) {
+    // Type-erase test consumers so each test closure does not monomorphize all
+    // Algorithm::ALL x UseCase::ALL timed_cell instances into the test binary.
+    let consume: &mut dyn FnMut(&[u8]) = &mut consume;
+    hash_batch_dispatch(algorithm, input, point, iterations, consume)
+}
+
+fn hash_batch_dispatch(
     algorithm: Algorithm,
     input: &[u8],
     point: Point,
