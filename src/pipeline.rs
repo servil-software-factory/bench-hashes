@@ -6,7 +6,7 @@
 //! The synchronous lent-buffer cells remain the baseline in main.rs.
 
 use blake3_servil::throughput::{
-    block_on, Batch, Block, Event, Limits, Message, Pipeline, Room, ROOM_LEN,
+    block_on, Block, Event, Limits, Message, OwnedBatch, Pipeline, Room, ROOM_LEN,
 };
 use blake3_servil::Mode;
 use std::cell::RefCell;
@@ -309,7 +309,7 @@ pub(crate) fn receive(
     });
 }
 
-type BatchBuffers = (Batch<'static>, Box<[[u8; 32]]>);
+type BatchBuffers = (OwnedBatch, Box<[[u8; 32]]>);
 
 /// One open message of a turn cell (many messages at once, their pieces
 /// arriving interleaved), as the Pipeline's caller holds it: the message,
@@ -503,7 +503,7 @@ impl Batches {
             free: (0..buffers)
                 .map(|_| {
                     (
-                        Batch::new(crate::MESSAGE_LEN, messages),
+                        OwnedBatch::new(crate::MESSAGE_LEN, messages),
                         vec![[0; 32]; messages].into_boxed_slice(),
                     )
                 })

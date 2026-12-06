@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-blake3-servil = { git = "https://github.com/servil-software-factory/BLAKE3", rev = "15ad383b5c9f849c548940b2181df66212a295cf" }
+blake3-servil = { git = "https://github.com/servil-software-factory/BLAKE3", rev = "cd1155a1bc91456ed4dbbb7b26989c49b5f86c77" }
 clocks = { path = "../clocks" }
