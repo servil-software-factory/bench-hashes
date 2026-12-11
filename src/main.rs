@@ -423,11 +423,9 @@ struct MerkleSpec {
     leaf_len: usize,
 }
 const MERKLE: MerkleSpec = MerkleSpec { leaf_len: 256 };
-/// The points with 256-byte leaves, then those with leaves of 32, 16, or 48
-/// bytes (a digest, half a digest, or three quarters of a block — `Packed<32>`,
-/// `Packed<16>`, `Packed<48>`, Zooko's November 7 & 26, 2026 additions), their
-/// leaf length in the label.
-const MERKLE_COUNT: usize = 10;
+/// The points with 256-byte leaves, then those with 32- or 16-byte
+/// leaves (a digest or half a digest), their leaf length in the label.
+const MERKLE_COUNT: usize = 8;
 
 /// Every message in the batches is one BLAKE3 block of 64 bytes, the size
 /// of a Merkle tree's inner node (two 32-byte children).
@@ -795,8 +793,6 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::merkle_leaves("65536 x 32 B", 1 << 16, 32),
     Point::merkle_leaves("1048576 x 32 B", 1 << 20, 32),
     Point::merkle_leaves("1048576 x 16 B", 1 << 20, 16),
-    Point::merkle_leaves("65536 x 48 B", 1 << 16, 48),
-    Point::merkle_leaves("1048576 x 48 B", 1 << 20, 48),
     Point::interleaved_turn(TURNS[0]),
     Point::interleaved_turn(TURNS[1]),
     Point::interleaved_turn(TURNS[0]).idle(),
@@ -6177,7 +6173,7 @@ fn hash_merkle(
     }
 }
 
-/// A tree over short packed leaves (16, 32, or 48 bytes), BLAKE3-Servil's way:
+/// A tree over short packed leaves (16 or 32 bytes), BLAKE3-Servil's way:
 /// the leaves written into a `Packed<N>` of their length (the program
 /// producing them in place, as the other contenders write theirs into a
 /// buffer), each layer's digests into a `Packed<32>` which, two by two, is
@@ -6194,7 +6190,6 @@ fn hash_merkle_packed(
     match point.bytes / point.messages {
         16 => hash_merkle_packed_leaves::<16>(algorithm, input, point, iterations, consume),
         32 => hash_merkle_packed_leaves::<32>(algorithm, input, point, iterations, consume),
-        48 => hash_merkle_packed_leaves::<48>(algorithm, input, point, iterations, consume),
         other => unreachable!("unsupported packed Merkle leaf length {other}"),
     }
 }
@@ -6261,7 +6256,6 @@ thread_local! {
     /// Packed storage kept from sample to sample on each thread, by length
     /// and count (as INPUT_BUFFERS are): a fresh allocation would put its
     /// page faults inside the sample.
-    static PACKED48: std::cell::RefCell<Vec<blake3_servil::throughput::Packed<48>>> = const { std::cell::RefCell::new(Vec::new()) };
     static PACKED32: std::cell::RefCell<Vec<blake3_servil::throughput::Packed<32>>> = const { std::cell::RefCell::new(Vec::new()) };
     static PACKED16: std::cell::RefCell<Vec<blake3_servil::throughput::Packed<16>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -6270,17 +6264,6 @@ trait PackedKeep: Sized {
     fn kept() -> &'static std::thread::LocalKey<std::cell::RefCell<Vec<Self>>>;
     fn count(&self) -> usize;
     fn make(count: usize) -> Self;
-}
-impl PackedKeep for blake3_servil::throughput::Packed<48> {
-    fn kept() -> &'static std::thread::LocalKey<std::cell::RefCell<Vec<Self>>> {
-        &PACKED48
-    }
-    fn count(&self) -> usize {
-        self.len()
-    }
-    fn make(count: usize) -> Self {
-        Self::new(count)
-    }
 }
 impl PackedKeep for blake3_servil::throughput::Packed<32> {
     fn kept() -> &'static std::thread::LocalKey<std::cell::RefCell<Vec<Self>>> {
@@ -6524,8 +6507,8 @@ const SERVIL_CALLS: [(Algorithm, UseCase, &str); 40] = [
     (Algorithm::Blake3ServilSt, UseCase::IdleInterleavedTurn, "the Hashers of the open messages (256 in pieces up to 16 KiB, one call of turns of up to 64 pieces, 256 KiB; or 1,024 of 1 KiB in 256-byte pieces, one call a whole cycle, four turns of a piece of each message), each after idling: throughput::update_each, then throughput::finalize_each for the messages that ended in it"),
     (Algorithm::Blake3ServilMt, UseCase::InterleavedTurn, "the open messages (256 in pieces up to 16 KiB, one call of turns of up to 64 pieces, 256 KiB; or 1,024 of 1 KiB in 256-byte pieces, one call a whole cycle, four turns of a piece of each message), each after other work: throughput::Pipeline kept per producer (twice the open messages in message slots, and as many Rooms of 64 KiB and 16 more); a Room per open message whatever its length, each arriving piece read straight into it, a full Room committed, what is left committed when the message ends; every ended message's Hashed event consumed before the call returns"),
     (Algorithm::Blake3ServilMt, UseCase::IdleInterleavedTurn, "the open messages (256 in pieces up to 16 KiB, one call of turns of up to 64 pieces, 256 KiB; or 1,024 of 1 KiB in 256-byte pieces, one call a whole cycle, four turns of a piece of each message), each after idling: throughput::Pipeline kept per producer (twice the open messages in message slots, and as many Rooms of 64 KiB and 16 more); a Room per open message whatever its length, each arriving piece read straight into it, a full Room committed, what is left committed when the message ends; every ended message's Hashed event consumed before the call returns"),
-    (Algorithm::Blake3ServilSt, UseCase::MerkleTree, "throughput::hash_many(Mode::Keyed(key), &Batch::from_blocks(layer, len), out) for each layer, a tree a sample: the leaves (256 B) written into a kept buffer and hashed under the leaf key, then each layer of parents (64 B, two children's digests) under the parent key into a kept buffer of its own, to the root; leaves of 48, 32, or 16 bytes written into a kept Packed of their length and hashed as they are, each layer's digests into a kept Packed<32>, two by two the next layer's parents (as_blocks), with no copy into blocks"),
-    (Algorithm::Blake3ServilMt, UseCase::MerkleTree, "throughput::hash_many_multithreaded(Mode::Keyed(key), &Batch::from_blocks(layer, len), out) for each layer, a tree a sample: the leaves (256 B) written into a kept buffer and hashed under the leaf key, then each layer of parents (64 B, two children's digests) under the parent key into a kept buffer of its own, to the root; leaves of 48, 32, or 16 bytes written into a kept Packed of their length and hashed as they are, each layer's digests into a kept Packed<32>, two by two the next layer's parents (as_blocks), with no copy into blocks"),
+    (Algorithm::Blake3ServilSt, UseCase::MerkleTree, "throughput::hash_many(Mode::Keyed(key), &Batch::from_blocks(layer, len), out) for each layer, a tree a sample: the leaves (256 B) written into a kept buffer and hashed under the leaf key, then each layer of parents (64 B, two children's digests) under the parent key into a kept buffer of its own, to the root; leaves of 32 or 16 bytes written into a kept Packed of their length and hashed as they are, each layer's digests into a kept Packed<32>, two by two the next layer's parents (as_blocks), with no copy into blocks"),
+    (Algorithm::Blake3ServilMt, UseCase::MerkleTree, "throughput::hash_many_multithreaded(Mode::Keyed(key), &Batch::from_blocks(layer, len), out) for each layer, a tree a sample: the leaves (256 B) written into a kept buffer and hashed under the leaf key, then each layer of parents (64 B, two children's digests) under the parent key into a kept buffer of its own, to the root; leaves of 32 or 16 bytes written into a kept Packed of their length and hashed as they are, each layer's digests into a kept Packed<32>, two by two the next layer's parents (as_blocks), with no copy into blocks"),
     (Algorithm::Blake3ServilSt, UseCase::OneMessage, "convenience::hash(input), each call after other work"),
     (Algorithm::Blake3ServilSt, UseCase::ManyMessages, "throughput::hash_many(Mode::Plain, &Batch::from_blocks(blocks, 64), out), the batch borrowed in place, each call after other work"),
     (Algorithm::Blake3ServilMt, UseCase::OneMessage, "throughput::hash_multithreaded(Mode::Plain, blocks, len), each call after other work"),
@@ -6684,7 +6667,7 @@ fn blake3_batch(
         // The crate's batch function takes whole blocks: a message under a
         // block (a packed Merkle leaf) is hashed one call each, as a
         // program would.
-        16 | 32 | 48 => each_message(
+        16 | 32 => each_message(
             input,
             message_len,
             iterations,

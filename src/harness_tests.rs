@@ -294,9 +294,9 @@ fn a_merkle_tree_has_the_root_of_its_layers_hashed_node_by_node() {
     }
     /* RFC 6962's prefix, then the message, in one buffer. */
     let with = |node: Node, m: &[u8]| [&[node.prefix()][..], m].concat();
-    /* The 256-byte-leaf tree, and the packed-leaf trees (32, 16, and 48 bytes). */
+    /* The 256-byte-leaf tree, and the packed-leaf trees (32 and 16 bytes). */
     let merkle_points = &POINTS[UseCase::MerkleTree.points()];
-    for label in ["1024", "65536 x 32 B", "1048576 x 16 B", "65536 x 48 B"] {
+    for label in ["1024", "65536 x 32 B", "1048576 x 16 B"] {
         let point = *merkle_points
             .iter()
             .find(|p| p.label == label)
@@ -495,9 +495,9 @@ fn a_stopped_sides_report_quotes_its_last_words_without_the_progress() {
 }
 
 #[test]
-fn packed_48_merkle_cells_parse_and_have_distinct_identities() {
+fn packed_merkle_cells_parse_and_have_distinct_identities() {
     let (algs, pts, cells) =
-        parse_cells("blake3-servil-st|merkle 65536 x 48 B;blake3-servil-mt|merkle 1048576 x 48 B");
+        parse_cells("blake3-servil-st|merkle 65536 x 32 B;blake3-servil-mt|merkle 1048576 x 16 B");
     assert_eq!(
         algs,
         vec![Algorithm::Blake3ServilSt, Algorithm::Blake3ServilMt]
@@ -505,12 +505,12 @@ fn packed_48_merkle_cells_parse_and_have_distinct_identities() {
     assert_eq!(pts.len(), 2);
     let p64k = POINTS[pts[0]];
     let p1m = POINTS[pts[1]];
-    assert_eq!(p64k.label, "65536 x 48 B");
+    assert_eq!(p64k.label, "65536 x 32 B");
     assert_eq!(p64k.messages, 1 << 16);
-    assert_eq!(p64k.bytes, (1 << 16) * 48);
-    assert_eq!(p1m.label, "1048576 x 48 B");
+    assert_eq!(p64k.bytes, (1 << 16) * 32);
+    assert_eq!(p1m.label, "1048576 x 16 B");
     assert_eq!(p1m.messages, 1 << 20);
-    assert_eq!(p1m.bytes, (1 << 20) * 48);
+    assert_eq!(p1m.bytes, (1 << 20) * 16);
     assert!(cells.contains(&(Algorithm::Blake3ServilSt, pts[0])));
     assert!(cells.contains(&(Algorithm::Blake3ServilMt, pts[1])));
 
@@ -531,37 +531,36 @@ fn packed_48_merkle_cells_parse_and_have_distinct_identities() {
 }
 
 #[test]
-fn hash_merkle_routes_48_byte_leaves_through_kept_packed48_storage() {
+fn hash_merkle_reuses_packed_leaf_storage() {
     blake3_servil::initialize();
-    PACKED48.with(|kept| kept.borrow_mut().clear());
-    let point = Point::merkle_leaves("64 x 48 B", 64, 48);
+    PACKED16.with(|kept| kept.borrow_mut().clear());
+    let point = Point::merkle_leaves("64 x 16 B", 64, 16);
     let input = make_input(point.bytes);
 
-    // Calling outer hash_merkle must dispatch to Packed<48> and populate PACKED48.
     let mut first_root = Vec::new();
     hash_merkle(Algorithm::Blake3ServilSt, &input, point, 1, |r| {
         first_root = r.to_vec()
     });
-    let cached_ptr = PACKED48.with(|kept| {
+    let cached_ptr = PACKED16.with(|kept| {
         let kept = kept.borrow();
-        assert_eq!(kept.len(), 1, "outer hash_merkle must populate PACKED48");
+        assert_eq!(kept.len(), 1, "outer hash_merkle must populate PACKED16");
         assert_eq!(kept[0].len(), 64);
         kept[0].as_ptr()
     });
 
-    // A second call reuses the same PACKED48 backing allocation and matches the root.
+    // A second call reuses the same backing allocation and matches the root.
     let mut second_root = Vec::new();
     hash_merkle(Algorithm::Blake3ServilSt, &input, point, 1, |r| {
         second_root = r.to_vec()
     });
     assert_eq!(second_root, first_root);
-    PACKED48.with(|kept| {
+    PACKED16.with(|kept| {
         let kept = kept.borrow();
         assert_eq!(kept.len(), 1);
         assert_eq!(
             kept[0].as_ptr(),
             cached_ptr,
-            "PACKED48 storage should be reused"
+            "PACKED16 storage should be reused"
         );
     });
 }
