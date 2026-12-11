@@ -4,7 +4,7 @@
 //! `bench-hashes` itself builds with `lto = "fat"`, which lets LLVM inline
 //! across crate boundaries even when a public entry point in `blake3-servil`
 //! lacks `#[inline]`. Real callers on Cargo's default release profile do not
-//! have fat LTO; this probe measures `convenience::hash`, `throughput::hash`,
+//! have fat LTO; this probe measures `convenience::hash`, `throughput::hash_blocks`,
 //! and `TreeHasher::new(Mode::Plain).hash` at 32 B and 64 B under default
 //! release settings so cross-crate inlining regressions surface immediately.
 
@@ -28,11 +28,11 @@ fn verify_digests(len: usize) {
     let block = make_block(len);
     let slice = &block.0[..len];
     let want = convenience::hash(slice);
-    let got_tp = throughput::hash(Mode::Plain, std::slice::from_ref(&block), len);
+    let got_tp = throughput::hash_blocks(Mode::Plain, std::slice::from_ref(&block), len);
     let got_tree = TreeHasher::new(Mode::Plain).hash(slice);
     assert_eq!(
         got_tp, want,
-        "throughput::hash({len} B) matches convenience::hash"
+        "throughput::hash_blocks({len} B) matches convenience::hash"
     );
     assert_eq!(
         got_tree, want,
@@ -81,7 +81,8 @@ fn main() {
         let slice = &block.0[..len];
         let (c_ns, c_cyc) = measure_one(|| *convenience::hash(black_box(slice)).as_bytes());
         let (t_ns, t_cyc) = measure_one(|| {
-            *throughput::hash(Mode::Plain, black_box(std::slice::from_ref(&block)), len).as_bytes()
+            *throughput::hash_blocks(Mode::Plain, black_box(std::slice::from_ref(&block)), len)
+                .as_bytes()
         });
         let (h_ns, h_cyc) = measure_one(|| {
             *TreeHasher::new(Mode::Plain)

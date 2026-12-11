@@ -39,7 +39,7 @@ dependencies = [
 [[package]]
 name = "blake3-servil"
 version = "0.15.0+dev"
-source = "git+https://github.com/servil-software-factory/BLAKE3?rev=cd1155a1bc91456ed4dbbb7b26989c49b5f86c77#cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+source = "git+https://github.com/servil-software-factory/BLAKE3?rev=b90d602dcbfb8f58922c5f6bfa159d9e950d37f6#b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 dependencies = [
  "blake3-servil-core",
 ]
@@ -47,7 +47,7 @@ dependencies = [
 [[package]]
 name = "blake3-servil-core"
 version = "0.15.0+dev"
-source = "git+https://github.com/servil-software-factory/BLAKE3?rev=cd1155a1bc91456ed4dbbb7b26989c49b5f86c77#cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+source = "git+https://github.com/servil-software-factory/BLAKE3?rev=b90d602dcbfb8f58922c5f6bfa159d9e950d37f6#b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 dependencies = [
  "blake3-servil-version",
 ]
@@ -55,7 +55,7 @@ dependencies = [
 [[package]]
 name = "blake3-servil-version"
 version = "0.15.0+dev"
-source = "git+https://github.com/servil-software-factory/BLAKE3?rev=cd1155a1bc91456ed4dbbb7b26989c49b5f86c77#cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+source = "git+https://github.com/servil-software-factory/BLAKE3?rev=b90d602dcbfb8f58922c5f6bfa159d9e950d37f6#b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 
 [[package]]
 name = "block-buffer"

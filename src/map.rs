@@ -13,14 +13,14 @@ use std::path::Path;
 
 /// BLAKE3-Servil st's call where `place` names mt's, in map column
 /// `column`: the convenience call for one message after a gap,
-/// `throughput::hash` for one after another, and elsewhere the call
+/// `throughput::hash_blocks` for one after another, and elsewhere the call
 /// without its `_multithreaded`.
 fn one_thread_call(column: &str, call: &str) -> String {
     if call.starts_with("throughput::Pipeline") {
         return match column {
             "receiving" => "convenience::Hasher::update",
             "piped" if call.ends_with("::batch") => "throughput::hash_many",
-            "piped" => "throughput::hash",
+            "piped" => "throughput::hash_blocks",
             // A turn of many open messages' pieces.
             "busy" | "idle" | "brief" | "controlled" => "throughput::update_each",
             _ => unreachable!("Pipeline serves owned, receiving and turn cells"),
@@ -29,7 +29,7 @@ fn one_thread_call(column: &str, call: &str) -> String {
     }
     if call == "throughput::hash_multithreaded" {
         return if matches!(column, "lent" | "piped") {
-            "throughput::hash"
+            "throughput::hash_blocks"
         } else {
             "convenience::hash"
         }
@@ -1117,7 +1117,7 @@ mod tests {
     }
 
     /// A page without BLAKE3-Servil mt names st's calls: the convenience
-    /// call for one message after a gap, throughput::hash for one after
+    /// call for one message after a gap, throughput::hash_blocks for one after
     /// another, and the batch, grouped and collection calls without their
     /// `_multithreaded`.
     #[test]
@@ -1128,7 +1128,10 @@ mod tests {
         };
         assert_eq!(call(super::UseCase::OneMessage), "convenience::hash");
         assert_eq!(call(super::UseCase::IdleOneMessage), "convenience::hash");
-        assert_eq!(call(super::UseCase::LentMessages), "throughput::hash");
+        assert_eq!(
+            call(super::UseCase::LentMessages),
+            "throughput::hash_blocks"
+        );
         for use_case in [
             super::UseCase::IncrementalMessage,
             super::UseCase::LentIncrementalMessage,
@@ -1140,7 +1143,7 @@ mod tests {
             super::UseCase::ContinuousMessages,
             super::UseCase::ContinuousCollection,
         ] {
-            assert_eq!(call(use_case), "throughput::hash");
+            assert_eq!(call(use_case), "throughput::hash_blocks");
             assert_eq!(super::place(use_case).2, "throughput::Pipeline::commit");
         }
         assert_eq!(

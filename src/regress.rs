@@ -1300,7 +1300,7 @@ fn judge_default_profile_pairs(pairs: &[(u64, u64)]) -> bool {
         })
 }
 
-/// Compare cross-crate `convenience::hash`, `throughput::hash`, and
+/// Compare cross-crate `convenience::hash`, `throughput::hash_blocks`, and
 /// `TreeHasher::new(Mode::Plain).hash` under Cargo's default `lto = false`
 /// profile across alternating runs, flagging any cell `>= +5%` slower in
 /// every pair.

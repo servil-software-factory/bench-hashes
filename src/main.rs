@@ -1763,7 +1763,7 @@ impl Algorithm {
             | Self::Sha3_256
             | Self::Sha256Vg
             | Self::Sha3_256Vg => "single-threaded",
-            Self::Blake3ServilSt => "single-threaded; convenience::hash for one message after a gap and throughput::hash for one after another, throughput::hash_many for a batch, throughput::update_each per turn of pieces for many messages at once",
+            Self::Blake3ServilSt => "single-threaded; convenience::hash for one message after a gap and throughput::hash_blocks for one after another, throughput::hash_many for a batch, throughput::update_each per turn of pieces for many messages at once",
             Self::Blake3Rayon => "multithreaded; Hasher::update_rayon (per piece, for a stream) on Rayon's global pool, the crate's own multithreading as a program gets it by default: the tree splits recursively over the pool, and inputs under a few chunks stay on the caller's thread",
             Self::Blake3ServilMt => "multithreaded; throughput::hash_multithreaded for one message, throughput::hash_many_multithreaded for a batch; owned continuous loads, receiving, and a turn of many open messages' pieces through throughput::Pipeline, lent buffers through synchronous calls (many open messages' pieces through throughput::update_each): BLAKE3-Servil chooses when to wake its worker threads",
         }
@@ -5042,7 +5042,7 @@ fn hash_messages(
                     message_len,
                 )
             } else {
-                blake3_servil::throughput::hash(
+                blake3_servil::throughput::hash_blocks(
                     blake3_servil::Mode::Plain,
                     black_box(blocks),
                     message_len,
@@ -5825,7 +5825,7 @@ fn hash_continuous_keyed_messages(
             let bytes = blake3_servil::throughput::Block::bytes_mut(&mut block_buf);
             bytes[..len].copy_from_slice(black_box(input));
             bytes[len..].fill(0);
-            let hash = blake3_servil::throughput::hash(
+            let hash = blake3_servil::throughput::hash_blocks(
                 blake3_servil::Mode::Keyed(key),
                 black_box(&block_buf),
                 len,
@@ -6519,13 +6519,13 @@ const SERVIL_CALLS: [(Algorithm, UseCase, &str); 40] = [
     (Algorithm::Blake3ServilMt, UseCase::ContinuousKeyedMessages, "throughput::Pipeline kept per producer (1024 message slots, 16 rooms of 64 KiB, separate from plain ContinuousMessages); message_with(Mode::Keyed(key)) alternating two keys per message, copy into rooms, commit, end; consume Hashed events at the message limit and drain every result before the sample ends"),
     (Algorithm::Blake3ServilMt, UseCase::ContinuousLentMessages, "throughput::Pipeline kept per producer (1024 message slots, 0 rooms, separate from room-fed ContinuousMessages); message, unsafe lent(message, input) with up to 1024 Lent guards in flight; consume Hashed events and drop each Lent guard at the message limit and drain every result before the sample ends"),
     (Algorithm::Blake3ServilMt, UseCase::ContinuousBatches, "throughput::Pipeline and owned Batch inputs and digest boxes kept per producer and batch size; about 1 MiB of input buffers, at least 2 and at most 1024; refill by one bulk copy, message, batch; consume each Batch event's digests before reusing its storage, drain every result before the sample ends"),
-    (Algorithm::Blake3ServilSt, UseCase::ContinuousMessages, "throughput::hash(Mode::Plain, blocks, len), one message after another, each read into a kept buffer of the program's in whole blocks and hashed on its thread (a Hasher fed 64 KiB pieces above 64 KiB)"),
-    (Algorithm::Blake3ServilSt, UseCase::ContinuousKeyedMessages, "throughput::hash(Mode::Keyed(key), blocks, len), alternating two keys per message, each read into a kept buffer of the program's in whole blocks and hashed on its thread (a keyed Hasher fed 64 KiB pieces above 64 KiB)"),
-    (Algorithm::Blake3ServilSt, UseCase::ContinuousLentMessages, "throughput::hash(Mode::Plain, blocks, len), one message after another, lent directly in place with no extra copy"),
+    (Algorithm::Blake3ServilSt, UseCase::ContinuousMessages, "throughput::hash_blocks(Mode::Plain, blocks, len), one message after another, each read into a kept buffer of the program's in whole blocks and hashed on its thread (a Hasher fed 64 KiB pieces above 64 KiB)"),
+    (Algorithm::Blake3ServilSt, UseCase::ContinuousKeyedMessages, "throughput::hash_blocks(Mode::Keyed(key), blocks, len), alternating two keys per message, each read into a kept buffer of the program's in whole blocks and hashed on its thread (a keyed Hasher fed 64 KiB pieces above 64 KiB)"),
+    (Algorithm::Blake3ServilSt, UseCase::ContinuousLentMessages, "throughput::hash_blocks(Mode::Plain, blocks, len), one message after another, lent directly in place with no extra copy"),
     (Algorithm::Blake3ServilSt, UseCase::ContinuousBatches, "throughput::hash_many(Mode::Plain, &Batch::from_blocks(blocks, 64), out), the batch borrowed in place, one batch after another, each read into a kept buffer of the program's and hashed on its thread"),
     (Algorithm::Blake3ServilMt, UseCase::ContinuousCollection, "throughput::Pipeline, the same rooms and calls as ContinuousMessages, the collection's items in order, each copied once into rooms; consume every item's Hashed event before the sample ends"),
-    (Algorithm::Blake3ServilSt, UseCase::ContinuousCollection, "throughput::hash(Mode::Plain, blocks, len), the collection's messages one after another, each read into a kept buffer of the program's in whole blocks and hashed on its thread"),
-    (Algorithm::Blake3ServilSt, UseCase::LentMessages, "throughput::hash(Mode::Plain, blocks, len), one message after another, each read into a kept buffer in whole blocks and lent until the call returns"),
+    (Algorithm::Blake3ServilSt, UseCase::ContinuousCollection, "throughput::hash_blocks(Mode::Plain, blocks, len), the collection's messages one after another, each read into a kept buffer of the program's in whole blocks and hashed on its thread"),
+    (Algorithm::Blake3ServilSt, UseCase::LentMessages, "throughput::hash_blocks(Mode::Plain, blocks, len), one message after another, each read into a kept buffer in whole blocks and lent until the call returns"),
     (Algorithm::Blake3ServilSt, UseCase::Interleaved, "a Hasher per open message, 256 messages open at once, the pieces arriving in turns of 64, each read into its own kept buffer; throughput::update_each per turn, then throughput::finalize_each for the messages that ended in it, each buffer lent until the calls return"),
     (Algorithm::Blake3ServilSt, UseCase::Collection, "throughput::hash_each(Mode::Plain, items, out), every item of the collection in one call, in memory"),
     (Algorithm::Blake3ServilSt, UseCase::LentBatches, "throughput::hash_many(Mode::Plain, &Batch::from_blocks(blocks, 64), out), the batch borrowed in place, batches one after another, each read into a kept buffer and lent with kept digests until the call returns"),

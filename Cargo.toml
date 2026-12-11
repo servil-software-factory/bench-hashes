@@ -46,7 +46,7 @@ default-features = false
 # build-against updates its own lock for the patch first.
 [dependencies.blake3-servil]
 git = "https://github.com/servil-software-factory/BLAKE3"
-rev = "cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+rev = "b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 
 # The one place clocks are read (wall time, and the thread's counts per
 # core kind): part of this repository, so the bench's commit names it.

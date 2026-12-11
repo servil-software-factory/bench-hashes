@@ -72,15 +72,15 @@ version = "1.8.7"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.blake3-servil]]
-version = "0.15.0+dev@git:cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+version = "0.15.0+dev@git:b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.blake3-servil-core]]
-version = "0.15.0+dev@git:cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+version = "0.15.0+dev@git:b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.blake3-servil-version]]
-version = "0.15.0+dev@git:cd1155a1bc91456ed4dbbb7b26989c49b5f86c77"
+version = "0.15.0+dev@git:b90d602dcbfb8f58922c5f6bfa159d9e950d37f6"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.cc]]
