@@ -16,23 +16,23 @@ jobs:
       # Line tables name the code in a stack trace; the code is the same.
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Assignee workflow controls
         run: python3 tools/test_one_assignee.py
       - name: Pinned runner and fault controls
         if: runner.os == 'Linux'
         run: python3 tools/pinned-run/check.py --output "${{ runner.temp }}/pinned-run-check"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && runner.os == 'Linux'
         with:
           name: pinned-run-check-${{ matrix.os }}
           path: ${{ runner.temp }}/pinned-run-check/
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           # check's coverage uses the toolchain's llvm-profdata and llvm-cov,
           # and a test holds that it takes them (check::tests).
           components: llvm-tools
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@6ee898e1c11a020f0f76fd2e5d76568a20635c03 # nextest
       - run: cargo build --release
       # Each test in its own process (AGENTS: "Tests run under nextest").
       - run: cargo nextest run --release
@@ -54,7 +54,7 @@ jobs:
           sudo gdb -p $pid -batch -ex "thread apply all bt" 2>&1 | grep -v '^\[New LWP'
           kill $pid
           exit 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: results-${{ matrix.os }}

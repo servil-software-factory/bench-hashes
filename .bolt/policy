@@ -1,0 +1,6 @@
+# git-bolt-policy-v2
+unlisted = error
+pin actions/checkout tree
+pin actions/upload-artifact tree
+pin dtolnay/rust-toolchain tree
+pin taiki-e/install-action tree
