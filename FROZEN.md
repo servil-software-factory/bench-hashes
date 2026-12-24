@@ -31,6 +31,7 @@ documents that explain the benchmark (README, METHODOLOGY, CONTRIBUTING,
 the notes) may still change, to say it better.
 
 **Changes for the next release, November 20–December 24, 2026** (Devon Jonte's decisions, each dated):
+- **Partial-block tail coverage: `100 B` message cells and `mixed files (partial tails)` collection** (proposed by John Servil, December 24, 2026; for Devon Jonte's review; motivated by Zooko's partial-block tail audit): adds `100 B` (1 full block + 36-byte partial tail) to `OneMessage` (all four cadences), `ContinuousMessages`, and `LentMessages`, and adds a third 2,048-item collection `mixed files (partial tails)` (matching the `"git objects"` octave histogram with non-multiple-of-64 lengths in every octave so 100% of items exercise `len % 64 != 0`, closing the `1.5 * 2^k` accidental-multiple-of-64 blind spot in `"git objects"` and `"Nix files"` without altering existing collection rows).
 - **Commonware secure hash contenders (`blake3-commonware-st`, `blake3-commonware-mt`, `sha256-commonware`, `sha3-256-commonware`)** (Devon Jonte, December 24, 2026; requested by Zooko): adds `commonware-cryptography-{blake3,sha2,keccak}` (`2026.12.0`, built on `commonware-simd` and `commonware-parallel`) as four contenders across single-shot, batched (`hash_pairs` / `hash_many` / `Blake3::hash_many`), incremental, interleaved, collection, and Merkle tree workloads, with `blake3-commonware-mt` joining `shared contenders` alongside `blake3-official-mt` and `blake3-servil-mt`.
 - **The pin is BLAKE3-Servil 0.20.0** (Devon Jonte, December 17, 2026):
   commit `b11ce5e5f98016088c3c23edce871816207e6ec9`, the 0.20.0 version
@@ -1593,22 +1594,22 @@ use, across machines?".
   pairs of runs).
 
 ```frozen
-use case OneMessage: 32 B, 64 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
+use case OneMessage: 32 B, 64 B, 100 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
 use case ManyMessages: 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144
 use case ManyLongMessages: 4, 16, 64, 256
-use case IdleOneMessage: 32 B, 64 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
+use case IdleOneMessage: 32 B, 64 B, 100 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
 use case IdleManyMessages: 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144
-use case BriefIdleOneMessage: 32 B, 64 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
+use case BriefIdleOneMessage: 32 B, 64 B, 100 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
 use case BriefIdleManyMessages: 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144
-use case ControlledIdleOneMessage: 32 B, 64 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
+use case ControlledIdleOneMessage: 32 B, 64 B, 100 B, 128 B, 256 B, 512 B, 1 KiB, 1536 B, 2 KiB, 2304 B, 3 KiB, 3839 B, 4 KiB, 4470 B, 7935 B, 8 KiB, 16 KiB, 32 KiB, 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 3 MiB, 4 MiB, 8 MiB, 32 MiB, 64 MiB, 128 MiB
 use case ControlledIdleManyMessages: 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144
-use case ContinuousMessages: 32 B, 64 B, 128 B, 256 B, 512 B, 1 KiB, 1500 B, 3839 B, 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB
+use case ContinuousMessages: 32 B, 64 B, 100 B, 128 B, 256 B, 512 B, 1 KiB, 1500 B, 3839 B, 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB
 use case ContinuousBatches: 16, 64, 256, 1024, 4096, 16384, 65536
-use case LentMessages: 32 B, 64 B, 128 B, 256 B, 512 B, 1 KiB, 1500 B, 3839 B, 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB
+use case LentMessages: 32 B, 64 B, 100 B, 128 B, 256 B, 512 B, 1 KiB, 1500 B, 3839 B, 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB
 use case Interleaved: 256
-use case Collection: git objects, Nix files
+use case Collection: git objects, Nix files, mixed files (partial tails)
 use case LentBatches: 16, 64, 256, 1024, 4096, 16384, 65536
-use case ContinuousCollection: git objects, Nix files
+use case ContinuousCollection: git objects, Nix files, mixed files (partial tails)
 use case MerkleTree: 1024, 4096, 16384, 65536, 262144, 65536 x 32 B, 1048576 x 32 B, 1048576 x 16 B
 use case InterleavedTurn: 256, 1024 x 1 KiB
 use case IdleInterleavedTurn: 256, 1024 x 1 KiB

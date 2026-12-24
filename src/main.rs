@@ -170,10 +170,10 @@ const NONSTOP_TRAIN: Train = Train {
 };
 
 /// Points on the one-message axis, and on each many-messages axis.
-const INPUT_COUNT: usize = 29;
+const INPUT_COUNT: usize = 30;
 const BATCH_COUNT: usize = 24;
 /// Points on the continuous axes: message lengths, and messages per batch.
-const CONTINUOUS_MESSAGE_COUNT: usize = 16;
+const CONTINUOUS_MESSAGE_COUNT: usize = 17;
 const CONTINUOUS_BATCH_COUNT: usize = 7;
 /// Points on the axis of batches of 4 KiB messages (FROZEN.md).
 const LONG_BATCH_COUNT: usize = 4;
@@ -184,8 +184,9 @@ const LONG_MESSAGE_LEN: usize = 4096;
 const INTERLEAVED_COUNT: usize = 1;
 /// Many messages at once a turn after a gap, at two schedules (TURNS).
 const TURN_COUNT: usize = 2;
-/// Collections: git's objects, and the files of Nix store paths (FROZEN.md).
-const COLLECTION_COUNT: usize = 2;
+/// Collections: git's objects, the files of Nix store paths (FROZEN.md), and a
+/// realistic partial-tail collection where every size class has `len % 64 != 0`.
+const COLLECTION_COUNT: usize = 3;
 /// Continuous keyed messages: short (`64 B`), medium (`4 KiB`), and multi-piece
 /// (`1 MiB`) through per-message keyed mode (`Pipeline::message_with`).
 const CONTINUOUS_KEYED_COUNT: usize = 3;
@@ -295,6 +296,31 @@ const COLLECTIONS: [(&str, &[(usize, usize)]); COLLECTION_COUNT] = [
             (31, 196608),
             (17, 393216),
             (9, 786432),
+        ],
+    ),
+    // Same 2,048-item octave histogram as "git objects", but with realistic
+    // non-multiple-of-64 lengths in every octave (the `1.5 * 2^k` midpoints
+    // above make ~97% of items exact multiples of 64 B, missing partial-block
+    // tails and trailing-byte padding).
+    (
+        "mixed files (partial tails)",
+        &[
+            (1, 29),
+            (13, 53),
+            (12, 100),
+            (42, 211),
+            (182, 419),
+            (237, 809),
+            (135, 1571),
+            (141, 3109),
+            (173, 6199),
+            (447, 12347),
+            (321, 24631),
+            (231, 49207),
+            (84, 98377),
+            (22, 196687),
+            (4, 393271),
+            (3, 786491),
         ],
     ),
 ];
@@ -525,6 +551,7 @@ const CLOCKS_SOURCE_INFO: &str = env!("CLOCKS_SOURCE_INFO");
 const POINTS: [Point; POINT_COUNT] = [
     Point::one("32 B", 32),
     Point::one("64 B", 64),
+    Point::one("100 B", 100),
     Point::one("128 B", 128),
     Point::one("256 B", 256),
     Point::one("512 B", 512),
@@ -585,6 +612,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many_long("256", 256),
     Point::one("32 B", 32).idle(),
     Point::one("64 B", 64).idle(),
+    Point::one("100 B", 100).idle(),
     Point::one("128 B", 128).idle(),
     Point::one("256 B", 256).idle(),
     Point::one("512 B", 512).idle(),
@@ -638,6 +666,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many("262144", 262144).idle(),
     Point::one("32 B", 32).brief_idle(),
     Point::one("64 B", 64).brief_idle(),
+    Point::one("100 B", 100).brief_idle(),
     Point::one("128 B", 128).brief_idle(),
     Point::one("256 B", 256).brief_idle(),
     Point::one("512 B", 512).brief_idle(),
@@ -691,6 +720,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::many("262144", 262144).brief_idle(),
     Point::one("32 B", 32).controlled_idle(),
     Point::one("64 B", 64).controlled_idle(),
+    Point::one("100 B", 100).controlled_idle(),
     Point::one("128 B", 128).controlled_idle(),
     Point::one("256 B", 256).controlled_idle(),
     Point::one("512 B", 512).controlled_idle(),
@@ -747,6 +777,7 @@ const POINTS: [Point; POINT_COUNT] = [
     // partial-chunk + partial-block paths (Zooko, December 1, 2026).
     Point::continuous("32 B", 32),
     Point::continuous("64 B", 64),
+    Point::continuous("100 B", 100),
     // 128 B and 512 B too: the stream's kernels for tasks of one member
     // length run at 64 B, 128 B, 256 B, 512 B and 1 KiB (Zooko, October 26;
     // BLAKE3 #183).
@@ -773,6 +804,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::continuous_batch("65536", 65536),
     Point::lent("32 B", 32),
     Point::lent("64 B", 64),
+    Point::lent("100 B", 100),
     Point::lent("128 B", 128),
     Point::lent("256 B", 256),
     Point::lent("512 B", 512),
@@ -790,6 +822,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::interleaved(INTERLEAVED.label, INTERLEAVED.chunk),
     Point::collection(0),
     Point::collection(1),
+    Point::collection(2),
     Point::lent_batch("16", 16),
     Point::lent_batch("64", 64),
     Point::lent_batch("256", 256),
@@ -799,6 +832,7 @@ const POINTS: [Point; POINT_COUNT] = [
     Point::lent_batch("65536", 65536),
     Point::continuous_collection(0),
     Point::continuous_collection(1),
+    Point::continuous_collection(2),
     Point::merkle("1024", 1 << 10),
     Point::merkle("4096", 1 << 12),
     Point::merkle("16384", 1 << 14),
@@ -4834,7 +4868,9 @@ fn one_message_call(algorithm: Algorithm) -> fn(&[blake3_servil::throughput::Blo
             )
         },
         Algorithm::Blake3CommonwareSt => |blocks, len| {
-            use_digest(commonware_cryptography_blake3::hash(&Block::bytes(blocks)[..len]).as_bytes())
+            use_digest(
+                commonware_cryptography_blake3::hash(&Block::bytes(blocks)[..len]).as_bytes(),
+            )
         },
         Algorithm::Blake3CommonwareMt => |blocks, len| {
             use commonware_cryptography::Hasher as _;
@@ -11050,11 +11086,11 @@ mod correctness_tests {
                 .iter()
                 .map(|p| p.bytes)
                 .collect::<Vec<_>>(),
-            [32, 64, 128, 256, 512, 1024, 1500, 3839]
+            [32, 64, 100, 128, 256, 512, 1024, 1500, 3839]
                 .into_iter()
                 .chain((3..11).map(|k| 64 << (2 * k)))
                 .collect::<Vec<_>>(),
-            "the continuous messages: 32 B, every member kernel's length to 1 KiB, 1500 B and 3839 B partial chunks, then factors of four"
+            "the continuous messages: 32 B, 64 B, 100 B, every member kernel's length to 1 KiB, 1500 B and 3839 B partial chunks, then factors of four"
         );
         for (k, point) in POINTS[UseCase::ContinuousBatches.points()]
             .iter()
@@ -11445,5 +11481,26 @@ mod correctness_tests {
                 "12",
             ]
         );
+    }
+
+    #[test]
+    fn partial_tail_collection_and_100b_points_cover_unaligned_tails() {
+        let (label, classes) = COLLECTIONS[2];
+        assert_eq!(label, "mixed files (partial tails)");
+        let items = collection_items(classes);
+        assert_eq!(items.len(), 2048);
+        assert!(
+            items.iter().all(|&(_, len)| len % BLOCK_LEN != 0),
+            "every item in the partial-tail collection must exercise a non-zero partial tail"
+        );
+        assert!(POINTS[UseCase::OneMessage.points()]
+            .iter()
+            .any(|p| p.label == "100 B" && p.bytes == 100));
+        assert!(POINTS[UseCase::ContinuousMessages.points()]
+            .iter()
+            .any(|p| p.label == "100 B" && p.bytes == 100));
+        assert!(POINTS[UseCase::LentMessages.points()]
+            .iter()
+            .any(|p| p.label == "100 B" && p.bytes == 100));
     }
 }
