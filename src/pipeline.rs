@@ -209,6 +209,7 @@ impl LentMessages {
         }
     }
 
+    #[cfg(not(servil_pipeline_scope))]
     fn consume(&mut self, consume: &mut impl FnMut(&[u8])) {
         let Event::Hashed {
             hash, owner: None, ..
@@ -219,9 +220,59 @@ impl LentMessages {
         consume(hash.as_bytes());
     }
 
+    /// Whole messages lent directly to the pipeline (`Pipeline::scope` +
+    /// `ScopedPipeline::lent` on 0.22.0+, or legacy `Pipeline::lent` on older
+    /// commits) with up to `capacity` loans in flight at once.
+    #[cfg(servil_pipeline_scope)]
+    fn run<'a>(
+        &mut self,
+        inputs: impl IntoIterator<Item = &'a [u8]>,
+        mut consume: impl FnMut(&[u8]),
+    ) {
+        #[inline(always)]
+        fn drain_one(
+            scope: &mut blake3_servil::throughput::ScopedPipeline<'_, '_, ()>,
+            consume: &mut impl FnMut(&[u8]),
+        ) {
+            let event = if let Some(ev) = scope.next_event() {
+                ev
+            } else {
+                block_on(scope.ready());
+                scope.next_event().expect("ready supplies an event")
+            };
+            let Event::Hashed {
+                hash, owner: None, ..
+            } = event
+            else {
+                panic!("a lent message supplies one hash");
+            };
+            consume(hash.as_bytes());
+        }
+
+        let capacity = self.capacity;
+        self.pipe.scope(|scope| {
+            let mut in_flight = 0usize;
+            for input in inputs {
+                if in_flight == capacity {
+                    drain_one(scope, &mut consume);
+                    in_flight -= 1;
+                }
+                let input = black_box(input);
+                let message = block_on(scope.message((), Some(input.len() as u64)));
+                scope.lent(message, input);
+                in_flight += 1;
+            }
+            while in_flight > 0 {
+                drain_one(scope, &mut consume);
+                in_flight -= 1;
+            }
+        });
+    }
+
     /// Whole messages lent directly to `Pipeline::lent` with up to `capacity`
     /// loans in flight at once, dropping each `Lent` guard as its `Hashed`
     /// event is drained.
+    #[cfg(not(servil_pipeline_scope))]
     fn run<'a>(
         &mut self,
         inputs: impl IntoIterator<Item = &'a [u8]>,

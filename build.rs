@@ -518,6 +518,7 @@ fn servil_build_version(lock: &str, version: &str, commit: &str, clean: bool) ->
 }
 
 fn emit_servil_package(lock: &str) {
+    println!("cargo:rustc-check-cfg=cfg(servil_pipeline_scope)");
     let block = package_block(lock, "blake3-servil-multithreaded")
         .or_else(|| package_block(lock, "blake3-servil"))
         .expect("blake3-servil or blake3-servil-multithreaded must be present in Cargo.lock");
@@ -551,6 +552,11 @@ fn emit_servil_package(lock: &str) {
                 repository.display()
             );
             watch_repository(&repository);
+            if fs::read_to_string(repository.join("threads/src/pipeline.rs"))
+                .is_ok_and(|src| src.contains("pub fn scope<"))
+            {
+                println!("cargo:rustc-cfg=servil_pipeline_scope");
+            }
             /* The whole fork's state: nothing of the bench lives in it. */
             let state = git_state(&repository, &[]);
             emit_env(
