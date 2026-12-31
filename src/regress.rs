@@ -340,6 +340,53 @@ pub(crate) fn keep_retried_pair(old: Option<&std::path::Path>, new: Option<&std:
 /// How many times a pair runs again when one of its runs is no evidence.
 pub(crate) const REGRESS_REPEATS: usize = 3;
 
+/// Run one `(old, new)` pair in the order selected by `old_first`, retrying up
+/// to `max_repeats` times when external load contaminates a run. When the first
+/// side is already busy and retries remain, skips the second side so the pair
+/// does not spend another full run only to discard both sides. On the final
+/// allowed attempt, both sides run and any busy reasons are returned so the
+/// caller records the pair as unreliable.
+fn run_pair_with_retries<T, P>(
+    old_first: bool,
+    max_repeats: usize,
+    mut run_side: impl FnMut(bool) -> (T, Option<String>, Option<P>),
+    mut on_retry: impl FnMut(Option<&P>, Option<&P>, &[String]),
+) -> (T, T, Vec<String>) {
+    let mut attempt = 0;
+    loop {
+        let ((old, a, old_path), (new, b, new_path)) = if old_first {
+            let (old, a, old_path) = run_side(true);
+            if attempt < max_repeats {
+                if let Some(reason) = a {
+                    attempt += 1;
+                    on_retry(old_path.as_ref(), None, &[reason]);
+                    continue;
+                }
+            }
+            ((old, a, old_path), run_side(false))
+        } else {
+            let (new, b, new_path) = run_side(false);
+            if attempt < max_repeats {
+                if let Some(reason) = b {
+                    attempt += 1;
+                    on_retry(None, new_path.as_ref(), &[reason]);
+                    continue;
+                }
+            }
+            (run_side(true), (new, b, new_path))
+        };
+        let busy: Vec<String> = a.into_iter().chain(b).collect();
+        if busy.is_empty() {
+            return (old, new, Vec::new());
+        }
+        attempt += 1;
+        if attempt > max_repeats {
+            return (old, new, busy);
+        }
+        on_retry(old_path.as_ref(), new_path.as_ref(), &busy);
+    }
+}
+
 /// Distinct invocation paths used by round-robin runs. A repeated list or
 /// repeated execution adds runs, while retaining the same program paths.
 pub(crate) fn executable_paths_used(exes: &[String], runs: usize) -> usize {
@@ -1131,32 +1178,34 @@ pub(crate) fn regress_command(arguments: &[String]) -> i32 {
             // order, up to REGRESS_REPEATS times (a process launch on macOS
             // now and then costs other programs about 1.7 CPU-seconds inside
             // a run's window: fork runner jobs 1304-1305, October 5, 2026).
-            let mut attempt = 0;
+            // When the first side is already busy and retries remain, skip the
+            // second side rather than spending a full run only to discard both.
             let (old_exe, new_exe) = (
                 &old_exes[pair_idx % old_exes.len()],
                 &new_exes[pair_idx % new_exes.len()],
             );
-            let (old, old_counters, new, new_counters) = loop {
-                let pin = pin_for(pair_idx);
-                let ((old, oc, a, old_path), (new, nc, b, new_path)) = if pair_idx % 2 == 0 {
-                    let o = means(old_exe, "old", pin, run_scope, adaptive_tier);
-                    (o, means(new_exe, "new", pin, run_scope, adaptive_tier))
-                } else {
-                    let n = means(new_exe, "new", pin, run_scope, adaptive_tier);
-                    (means(old_exe, "old", pin, run_scope, adaptive_tier), n)
-                };
-                let busy: Vec<String> = a.into_iter().chain(b).collect();
-                if busy.is_empty() {
-                    break (old, oc, new, nc);
-                }
-                attempt += 1;
-                if attempt > REGRESS_REPEATS {
-                    unreliable.extend(busy);
-                    break (old, oc, new, nc);
-                }
-                keep_retried_pair(old_path.as_deref(), new_path.as_deref());
-                eprintln!("regress: {label} again: {}", busy.join("; "));
-            };
+            let pin = pin_for(pair_idx);
+            let ((old, old_counters), (new, new_counters), pair_unreliable) = run_pair_with_retries(
+                pair_idx % 2 == 0,
+                REGRESS_REPEATS,
+                |is_old| {
+                    let (exe, side) = if is_old {
+                        (old_exe, "old")
+                    } else {
+                        (new_exe, "new")
+                    };
+                    let (m, c, busy, path) = means(exe, side, pin, run_scope, adaptive_tier);
+                    ((m, c), busy, path)
+                },
+                |old_path, new_path, busy| {
+                    keep_retried_pair(
+                        old_path.map(std::path::PathBuf::as_path),
+                        new_path.map(std::path::PathBuf::as_path),
+                    );
+                    eprintln!("regress: {label} again: {}", busy.join("; "));
+                },
+            );
+            unreliable.extend(pair_unreliable);
             for (key, old_count) in &old_counters {
                 let Some(new_count) = new_counters.get(key) else {
                     continue;
@@ -1989,5 +2038,60 @@ mod tests {
         assert_eq!(order, vec!["quiet".to_owned(), "noisy".to_owned()]);
         assert_eq!(cells["quiet"].wall.len(), 4);
         assert_eq!(cells["noisy"].wall.len(), 16);
+    }
+
+    #[test]
+    fn pair_retries_skip_second_side_when_first_side_is_busy() {
+        let mut trace = Vec::new();
+        let mut retried = Vec::new();
+        let mut old_n = 0usize;
+        let mut new_n = 0usize;
+        // Even pair (old first): attempt 0 has old busy -> skip new; attempt 1 is quiet.
+        let (old, new, unrel) = run_pair_with_retries(
+            true,
+            REGRESS_REPEATS,
+            |is_old| {
+                if is_old {
+                    old_n += 1;
+                    trace.push(format!("old#{old_n}"));
+                    let busy = (old_n == 1).then(|| "busy old".to_owned());
+                    (old_n, busy, Some(format!("o{old_n}")))
+                } else {
+                    new_n += 1;
+                    trace.push(format!("new#{new_n}"));
+                    (new_n, None, Some(format!("n{new_n}")))
+                }
+            },
+            |o, n, reasons| retried.push((o.cloned(), n.cloned(), reasons.to_vec())),
+        );
+        assert_eq!(trace, vec!["old#1", "old#2", "new#1"]);
+        assert_eq!((old, new), (2, 1));
+        assert!(unrel.is_empty());
+        assert_eq!(
+            retried,
+            vec![(Some("o1".to_owned()), None, vec!["busy old".to_owned()])]
+        );
+
+        // Odd pair (new first): exhaust all REGRESS_REPEATS retries; final attempt runs both sides.
+        let mut trace2 = Vec::new();
+        let mut retried2 = Vec::new();
+        let (old2, new2, unrel2) = run_pair_with_retries(
+            false,
+            2,
+            |is_old| {
+                if is_old {
+                    trace2.push("old");
+                    (10usize, None, Some("o"))
+                } else {
+                    trace2.push("new");
+                    (20usize, Some("busy new".to_owned()), Some("n"))
+                }
+            },
+            |o, n, reasons| retried2.push((o.copied(), n.copied(), reasons.len())),
+        );
+        assert_eq!(trace2, vec!["new", "new", "new", "old"]);
+        assert_eq!((old2, new2), (10, 20));
+        assert_eq!(unrel2, vec!["busy new".to_owned()]);
+        assert_eq!(retried2, vec![(None, Some("n"), 1), (None, Some("n"), 1)]);
     }
 }
