@@ -34,6 +34,12 @@ criteria = "agent-safe-to-deploy"
 version = "0.4.2"
 notes = "Full line-by-line review of src/{lib,classic,generic,sse2,neon,dit}.rs (no build.rs, deny(clippy::undocumented_unsafe_blocks)). All unaligned/SIMD loads assert exact slice lengths, inline asm uses pure/nomem/nostack/preserves_flags behind matching target_feature guards, and aarch64 DIT uses RAII restoration with valid AtomicU8 discriminant caching."
 
+[[audits.constant_time_eq]]
+who = "Devon Jonte <devonjonte@users.noreply.github.com>"
+criteria = "agent-safe-to-deploy"
+delta = "0.4.2 -> 0.6.2"
+notes = "Line-by-line diff review of build.rs and src/{lib,dit,generic,neon}.rs: build.rs only emits rustc-cfg/check-cfg for inline_asm_is_stable and count_instructions_test via rustversion; removed unused classic.rs; tightened dit.rs visibility; inlined immediate constants (#1, #4) in asm!; fixed AArch64 ILP32 word width in generic.rs."
+
 [[audits.cpufeatures]]
 who = "Devon Jonte <devonjonte@users.noreply.github.com>"
 criteria = "agent-safe-to-deploy"

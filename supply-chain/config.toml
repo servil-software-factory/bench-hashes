@@ -200,7 +200,7 @@ version = "1.1.1"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.blake3]]
-version = "1.8.7"
+version = "1.8.9"
 criteria = "agent-safe-to-deploy"
 
 [[exemptions.blake3-servil]]
