@@ -5026,6 +5026,7 @@ impl<'a> HashMultithreadedInput<'a> for &'a [u8] {
     }
 }
 
+#[cfg(not(servil_hash_blocks_mt))]
 #[inline(always)]
 fn call_hash_multithreaded<'a, A: HashMultithreadedInput<'a>>(
     f: fn(blake3_servil::Mode, A) -> blake3_servil::Hash,
@@ -5076,6 +5077,18 @@ fn one_message_call(algorithm: Algorithm) -> fn(&[blake3_servil::throughput::Blo
             use_digest(blake3_servil::convenience::hash(input).as_bytes());
         },
         Algorithm::Blake3ServilMt => |blocks, len| {
+            #[cfg(servil_hash_blocks_mt)]
+            {
+                let input = &Block::bytes(blocks)[..len];
+                use_digest(
+                    blake3_servil::throughput::hash_multithreaded(
+                        blake3_servil::Mode::Plain,
+                        input,
+                    )
+                    .as_bytes(),
+                );
+            }
+            #[cfg(not(servil_hash_blocks_mt))]
             use_digest(
                 call_hash_multithreaded(
                     blake3_servil::throughput::hash_multithreaded,
@@ -5083,7 +5096,7 @@ fn one_message_call(algorithm: Algorithm) -> fn(&[blake3_servil::throughput::Blo
                     servil_blocks_msg(blocks, len),
                 )
                 .as_bytes(),
-            )
+            );
         },
         Algorithm::Sha256 => {
             |blocks, len| use_digest(&Sha256::digest(&Block::bytes(blocks)[..len]))
