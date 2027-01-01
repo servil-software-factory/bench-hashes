@@ -2453,6 +2453,12 @@ struct Roster {
     train: Train,
     /// A nonstop cell's visits when --nonstop-visits sets them.
     nonstop_visits: Option<usize>,
+    /// Multi-layout partition (`slot/total` from `--layout-slot`): when set,
+    /// `after_gap` cells run only visits where `visit_idx % total == slot`, and
+    /// nonstop cells shift their Williams starting order by `slot` so pooling
+    /// all `0..total` layouts covers every cell across all layouts with the
+    /// same total sample count.
+    layout_slot: Option<(usize, usize)>,
     /// Where the run's sample sizes came from, for its samples file's
     /// `sample sizes` line.
     sample_sizes: String,
@@ -2524,6 +2530,7 @@ impl Roster {
             visits,
             train: NONSTOP_TRAIN,
             nonstop_visits: None,
+            layout_slot: None,
             sample_sizes: "calibrated in this run".to_owned(),
             idle_control,
         }
@@ -2718,6 +2725,8 @@ cell sampled in a share of them.
                                    (default 100,6), for settling and variance
                                    studies: 0,N gives settling curves
   --nonstop-visits N               a nonstop cell's visits (default 2)
+  --layout-slot I/N                partition after-gap visits across N link
+                                   layouts (0 <= I < N; used by record)
   --threads N                      BLAKE3-Servil mt on N threads in all, its
                                    caller among them (default: one a CPU); the
                                    results name the count
@@ -2725,6 +2734,12 @@ cell sampled in a share of them.
                                    BLAKE3-Servil is BLAKE3-Servil at COMMIT (a full
                                    hash), from a clean tree: a run says what it
                                    measures, and refuses to measure anything else
+
+  bench-hashes record [--fork DIR] [--layouts N] [--when-quiet] [--keep DIR] [ARGS...]
+                                   link N (default 4) verified-distinct
+                                   randomized layouts, calibrate once, run each
+                                   layout's share of the 12 samples/cell (~1x
+                                   wall time), pool samples, and render map.html
 
   bench-hashes compare OLD.tsv... -- NEW.tsv...
                                    compare runs' samples files in pairs (the
@@ -2785,6 +2800,7 @@ struct Options {
     /// cell's visits (--nonstop-visits N): for the settling and variance studies.
     train: Train,
     nonstop_visits: Option<usize>,
+    layout_slot: Option<(usize, usize)>,
 }
 
 /// How a run sizes each cell's samples. A comparison's runs share one set
@@ -3170,6 +3186,7 @@ fn parse_arguments() -> Options {
         nonstop_visits != Some(0),
         "--nonstop-visits takes one visit or more"
     );
+    let layout_slot = take_value("--layout-slot").map(|spec| parse_layout_slot(&spec));
     /* --threads N: BLAKE3-Servil mt's pool, N threads in all (its caller among them). */
     let threads = take_value("--threads").map(|n| {
         n.parse::<std::num::NonZeroUsize>()
@@ -3224,7 +3241,55 @@ fn parse_arguments() -> Options {
         visits,
         train,
         nonstop_visits,
+        layout_slot,
         sizes_file,
+    }
+}
+
+/// Parse `--layout-slot SLOT/TOTAL` (`0 <= SLOT < TOTAL`, `TOTAL >= 1`).
+fn parse_layout_slot(spec: &str) -> (usize, usize) {
+    let (slot_s, total_s) = spec
+        .split_once('/')
+        .unwrap_or_else(|| panic!("--layout-slot takes SLOT/TOTAL, got {spec:?}"));
+    let slot: usize = slot_s
+        .parse()
+        .unwrap_or_else(|_| panic!("--layout-slot SLOT must be an integer, got {spec:?}"));
+    let total: usize = total_s
+        .parse()
+        .unwrap_or_else(|_| panic!("--layout-slot TOTAL must be an integer, got {spec:?}"));
+    assert!(
+        total > 0 && slot < total,
+        "--layout-slot requires 0 <= SLOT < TOTAL (TOTAL > 0), got {spec:?}"
+    );
+    (slot, total)
+}
+
+/// Whether layout slot `layout_slot` executes visit `visit_idx` of a cell.
+/// `after_gap` cells partition their 12 visits evenly across layouts; nonstop
+/// cells run every scheduled visit in every layout (with per-layout sample
+/// count scaled by `record`).
+fn layout_slot_takes_visit(
+    layout_slot: Option<(usize, usize)>,
+    after_gap: bool,
+    visit_idx: usize,
+) -> bool {
+    match layout_slot {
+        Some((slot, total)) if after_gap => visit_idx % total == slot,
+        _ => true,
+    }
+}
+
+/// Williams-order index for visit `visit_idx` under `layout_slot`: nonstop
+/// cells shift their starting order by `slot` so different layouts start from
+/// different algorithm permutations.
+fn layout_slot_order_index(
+    layout_slot: Option<(usize, usize)>,
+    after_gap: bool,
+    visit_idx: usize,
+) -> usize {
+    match layout_slot {
+        Some((slot, _)) if !after_gap => visit_idx + slot,
+        _ => visit_idx,
     }
 }
 
@@ -3494,6 +3559,9 @@ fn main() {
     if arguments.first().map(String::as_str) == Some("build-against") {
         exit_with(check::build_against_command(&arguments[1..]));
     }
+    if arguments.first().map(String::as_str) == Some("record") {
+        exit_with(check::record_command(&arguments[1..]));
+    }
     if arguments.first().map(String::as_str) == Some("regress") {
         exit_with(regress_command(&arguments[1..]));
     }
@@ -3534,6 +3602,7 @@ fn main() {
         visits,
         train,
         nonstop_visits,
+        layout_slot,
         sizes_file,
     } = parse_arguments();
     let mut machine = machine_metadata();
@@ -3592,6 +3661,7 @@ fn main() {
     roster.cells = cells.map(|(_, set)| set);
     roster.train = train;
     roster.nonstop_visits = nonstop_visits;
+    roster.layout_slot = layout_slot;
     // Sizes from the cache where a calibration in this very context left
     // them (sizes_context); a run given --sizes or --calibrate-only does
     // as it is told.
@@ -4002,8 +4072,21 @@ fn measure_all(
                 {
                     continue;
                 }
-                let algorithm_order = &orders[visits[size_index] % orders.len()];
+                let visit_idx = visits[size_index];
                 visits[size_index] += 1;
+                if !layout_slot_takes_visit(
+                    roster.layout_slot,
+                    point.use_case.after_gap(),
+                    visit_idx,
+                ) {
+                    continue;
+                }
+                let order_idx = layout_slot_order_index(
+                    roster.layout_slot,
+                    point.use_case.after_gap(),
+                    visit_idx,
+                );
+                let algorithm_order = &orders[order_idx % orders.len()];
 
                 let input = inputs[size_index];
 
@@ -11822,6 +11905,35 @@ mod correctness_tests {
                 "12",
             ]
         );
+    }
+
+    #[test]
+    fn parse_layout_slot_and_visit_partition() {
+        assert_eq!(parse_layout_slot("0/4"), (0, 4));
+        assert_eq!(parse_layout_slot("3/4"), (3, 4));
+        // Partitioning 12 after-gap visits across any divisor of 12 covers 0..12
+        // with zero overlap, zero gaps, and identical per-layout visit count.
+        for total in [2usize, 3, 4, 6, 12] {
+            let mut seen = Vec::new();
+            for slot in 0..total {
+                let mut per_slot = 0usize;
+                for v in 0..12 {
+                    if layout_slot_takes_visit(Some((slot, total)), true, v) {
+                        seen.push(v);
+                        per_slot += 1;
+                    }
+                    assert!(layout_slot_takes_visit(Some((slot, total)), false, v));
+                    assert_eq!(layout_slot_order_index(Some((slot, total)), true, v), v);
+                    assert_eq!(
+                        layout_slot_order_index(Some((slot, total)), false, v),
+                        v + slot
+                    );
+                }
+                assert_eq!(per_slot, 12 / total);
+            }
+            seen.sort_unstable();
+            assert_eq!(seen, (0..12).collect::<Vec<_>>());
+        }
     }
 
     #[test]

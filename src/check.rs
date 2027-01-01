@@ -1175,6 +1175,358 @@ pub fn build_against_command(arguments: &[String]) -> i32 {
     0
 }
 
+const RECORD_USAGE: &str = "usage: bench-hashes record [--fork DIR] [--layouts 2|3|4|6|12] [--when-quiet] [--keep DIR] [--sizes PATH] [--all | --quick | --contenders KEYS | --expect-servil SHA ...]";
+
+const RECORD_LAYOUT_COUNTS: &[usize] = &[2, 3, 4, 6, 12];
+
+struct RecordArgs {
+    fork: Option<PathBuf>,
+    layouts: usize,
+    when_quiet: bool,
+    keep: Option<PathBuf>,
+    sizes: Option<PathBuf>,
+    bench_args: Vec<String>,
+}
+
+fn parse_record_args(arguments: &[String]) -> RecordArgs {
+    let mut fork = None;
+    let mut layouts = 4usize;
+    let mut when_quiet = false;
+    let mut keep = None;
+    let mut sizes = None;
+    let mut bench_args = Vec::new();
+    let mut it = arguments.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--fork" => {
+                let v = it
+                    .next()
+                    .unwrap_or_else(|| panic!("--fork needs a path\n{RECORD_USAGE}"));
+                fork = Some(PathBuf::from(v));
+            }
+            "--layouts" => {
+                let v = it
+                    .next()
+                    .unwrap_or_else(|| panic!("--layouts needs a count\n{RECORD_USAGE}"));
+                layouts = v
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| RECORD_LAYOUT_COUNTS.contains(n))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "--layouts takes a divisor of 12 (2, 3, 4, 6, or 12)\n{RECORD_USAGE}"
+                        )
+                    });
+            }
+            "--when-quiet" => when_quiet = true,
+            "--keep" => {
+                let v = it
+                    .next()
+                    .unwrap_or_else(|| panic!("--keep needs a path\n{RECORD_USAGE}"));
+                keep = Some(PathBuf::from(v));
+            }
+            "--sizes" => {
+                let v = it
+                    .next()
+                    .unwrap_or_else(|| panic!("--sizes needs a path\n{RECORD_USAGE}"));
+                sizes = Some(PathBuf::from(v));
+            }
+            "--layout-slot"
+            | "--nonstop-visits"
+            | "--train"
+            | "--calibrate-only"
+            | "--visits"
+            | "--rounds"
+            | "--for-regression-check" => {
+                panic!("record manages {arg} itself\n{RECORD_USAGE}");
+            }
+            _ => bench_args.push(arg.clone()),
+        }
+    }
+    RecordArgs {
+        fork,
+        layouts,
+        when_quiet,
+        keep,
+        sizes,
+        bench_args,
+    }
+}
+
+/// Prepare `record`'s scratch directory: a caller-supplied `--keep DIR` must
+/// either not yet exist or be an empty directory (never deleting user data),
+/// while an internal run directory under `cache` is freshly recreated and any
+/// removal error is propagated.
+fn prepare_record_run_root(keep: Option<&Path>, cache: &Path) -> PathBuf {
+    match keep {
+        Some(dir) => {
+            if dir.exists() {
+                assert!(
+                    dir.is_dir(),
+                    "record: --keep {} exists and is not a directory",
+                    dir.display()
+                );
+                let mut entries = std::fs::read_dir(dir)
+                    .unwrap_or_else(|e| panic!("record: reading {}: {e}", dir.display()));
+                assert!(
+                    entries.next().is_none(),
+                    "record: --keep {} is not empty; pass a fresh directory",
+                    dir.display()
+                );
+            } else {
+                std::fs::create_dir_all(dir)
+                    .unwrap_or_else(|e| panic!("record: creating {}: {e}", dir.display()));
+            }
+            canonicalize_path(dir)
+                .unwrap_or_else(|e| panic!("record: resolving {}: {e}", dir.display()))
+        }
+        None => {
+            let dir = cache.join(format!("run-{}", std::process::id()));
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir)
+                    .unwrap_or_else(|e| panic!("record: clearing {}: {e}", dir.display()));
+            }
+            std::fs::create_dir_all(&dir)
+                .unwrap_or_else(|e| panic!("record: creating {}: {e}", dir.display()));
+            dir
+        }
+    }
+}
+
+/// Resolve a caller-supplied `--sizes PATH` against `cwd` so child layout runs
+/// executing inside `layout-<i>/` still find relative paths.
+fn resolve_record_sizes_path(sizes: &Path, cwd: &Path) -> PathBuf {
+    let candidate = if sizes.is_absolute() {
+        sizes.to_path_buf()
+    } else {
+        cwd.join(sizes)
+    };
+    canonicalize_path(&candidate)
+        .unwrap_or_else(|e| panic!("record: --sizes {}: {e}", candidate.display()))
+}
+
+/// Build the current bench-hashes checkout as-is (pinned Cargo.lock) inside
+/// `bench_copy(target)` so `layouts_with_fork(..., None)` can relink it cleanly.
+fn build_pinned(bench: &Path, target: &Path, name: &str) -> PathBuf {
+    let copy = bench_copy(target);
+    copy_bench(bench, &copy);
+    let exe = target.join("release").join(bin_name("bench-hashes"));
+    let mut build_cmd = Command::new("cargo");
+    #[cfg(windows)]
+    {
+        let map = exe.with_extension("map");
+        build_cmd.args([
+            "rustc",
+            "--release",
+            "--locked",
+            "--quiet",
+            "--bin",
+            "bench-hashes",
+            "--",
+            "-Clink-arg=/BREPRO",
+            &format!("-Clink-arg=/MAP:{}", map.display()),
+        ]);
+    }
+    #[cfg(not(windows))]
+    build_cmd.args(["build", "--release", "--locked", "--quiet"]);
+    #[cfg(windows)]
+    maybe_set_windows_prebuilt_nasm(&mut build_cmd);
+    let out = build_cmd
+        .current_dir(&copy)
+        .env("CARGO_TARGET_DIR", target)
+        .env("BENCH_HASHES_CHECKOUT", bench)
+        .output()
+        .expect("cargo runs");
+    assert!(
+        out.status.success(),
+        "record: {name}: cargo build:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        exe.is_file(),
+        "record: {name}: expected executable at {}",
+        exe.display()
+    );
+    exe
+}
+
+/// Find the single `benchmark-results/<cpu>/bench-hashes.samples.tsv` emitted
+/// inside a layout working directory, returning `(cpu_dir_name, tsv_path)`.
+fn find_layout_samples(layout_dir: &Path) -> (String, PathBuf) {
+    let br = layout_dir.join("benchmark-results");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&br).unwrap_or_else(|e| panic!("{}: {e}", br.display())) {
+        let p = entry.unwrap().path();
+        let tsv = p.join("bench-hashes.samples.tsv");
+        if tsv.is_file() {
+            let name = p
+                .file_name()
+                .expect("cpu dir name")
+                .to_string_lossy()
+                .into_owned();
+            found.push((name, tsv));
+        }
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "record: expected 1 samples.tsv under {}, found {}",
+        br.display(),
+        found.len()
+    );
+    found.pop().unwrap()
+}
+
+/// `bench-hashes record [--fork DIR] [--layouts N] [--when-quiet] [--keep DIR] [BENCH_ARGS...]`:
+/// builds `N` (default 4) verified-distinct randomized link layouts using the
+/// same relinker as `check`, calibrates once, partitions `after_gap` visits
+/// across layouts via `--layout-slot i/N` and runs `1` nonstop visit of
+/// `ceil(12/N)` samples per layout (preserving the 12-sample total and ~1x
+/// wall time while eliminating single-link BTB/I-cache artifacts on the map),
+/// then pools all `N` `.samples.tsv` files and renders `map.html` + `chart.svg`.
+pub fn record_command(arguments: &[String]) -> i32 {
+    let args = parse_record_args(arguments);
+    let cwd = std::env::current_dir().expect("current directory");
+    let bench = bench_checkout("record", RECORD_USAGE);
+    let caller_sizes = args
+        .sizes
+        .as_deref()
+        .map(|p| resolve_record_sizes_path(p, &cwd));
+    let fork = args.fork.as_ref().map(|dir| {
+        let p = canonicalize_path(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}\n{RECORD_USAGE}", dir.display()));
+        assert!(
+            p.join("Cargo.toml").exists() && p.join("c").is_dir(),
+            "{} is no checkout of BLAKE3-Servil\n{RECORD_USAGE}",
+            dir.display()
+        );
+        p
+    });
+    let cache = match &fork {
+        Some(f) => f.join("target").join("record"),
+        None => bench.join("target").join("record"),
+    };
+    let run_root = prepare_record_run_root(args.keep.as_deref(), &cache);
+    let side_dir = cache.join("side");
+    let target = side_dir.join("target");
+    std::fs::create_dir_all(&side_dir).unwrap();
+    let base_exe = match &fork {
+        Some(f) => build_against(f, &bench, &target, "record"),
+        None => build_pinned(&bench, &target, "record"),
+    };
+    eprintln!(
+        "record: relinking {} distinct randomized layouts...",
+        args.layouts
+    );
+    let exes = layouts_with_fork(
+        &bench,
+        &cache,
+        "side",
+        &base_exe,
+        0..args.layouts,
+        fork.as_deref(),
+    );
+
+    let sizes_path = match caller_sizes {
+        Some(path) => path,
+        None => {
+            let path = run_root.join("sizes.txt");
+            eprintln!(
+                "record: calibrating once (shared across all {} layouts)...",
+                args.layouts
+            );
+            let st = Command::new(&exes[0])
+                .args(&args.bench_args)
+                .arg("--calibrate-only")
+                .arg(&path)
+                .current_dir(&run_root)
+                .status()
+                .expect("layout 0 runs");
+            if !st.success() {
+                return st.code().unwrap_or(1);
+            }
+            path
+        }
+    };
+
+    debug_assert_eq!(12 % args.layouts, 0);
+    let nonstop_samples = 12 / args.layouts;
+    let train_spec = format!("100,{nonstop_samples}");
+    let mut tsv_paths = Vec::with_capacity(args.layouts);
+    let mut cpu_dir_name = None;
+
+    for (i, exe) in exes.iter().enumerate() {
+        if args.when_quiet {
+            if let Err(reason) = clocks::load::wait_until_quiet() {
+                eprintln!("record: machine quiet check failed before layout {i}: {reason}");
+                return 2;
+            }
+        }
+        let layout_dir = run_root.join(format!("layout-{i}"));
+        std::fs::create_dir(&layout_dir)
+            .unwrap_or_else(|e| panic!("record: creating {}: {e}", layout_dir.display()));
+        eprintln!(
+            "record: running layout {}/{} ({})...",
+            i + 1,
+            args.layouts,
+            exe
+        );
+        let mut cmd = Command::new(exe);
+        cmd.args(&args.bench_args)
+            .arg("--sizes")
+            .arg(&sizes_path)
+            .args([
+                "--layout-slot",
+                &format!("{i}/{}", args.layouts),
+                "--nonstop-visits",
+                "1",
+                "--train",
+                &train_spec,
+            ])
+            .current_dir(&layout_dir);
+        let st = cmd.status().expect("layout executable runs");
+        if !st.success() {
+            return st.code().unwrap_or(1);
+        }
+        let (dir_name, tsv) = find_layout_samples(&layout_dir);
+        if let Some(prev) = &cpu_dir_name {
+            assert_eq!(prev, &dir_name, "record: layout {i} changed machine dir");
+        } else {
+            cpu_dir_name = Some(dir_name);
+        }
+        tsv_paths.push(tsv);
+    }
+
+    let cpu_dir = cpu_dir_name.expect("at least one layout ran");
+    let out_dir = PathBuf::from("benchmark-results").join(&cpu_dir);
+    std::fs::create_dir_all(&out_dir)
+        .unwrap_or_else(|e| panic!("record: creating {}: {e}", out_dir.display()));
+    let layouts_note = format!(
+        "{} distinct randomized layouts (--layout-slot 0..{0}; nonstop 1 visit x {nonstop_samples} samples/layout)",
+        args.layouts
+    );
+    let merged = crate::beside::join_layout_runs(&tsv_paths, &layouts_note);
+    let samples_path = out_dir.join("bench-hashes.samples.tsv");
+    std::fs::write(&samples_path, &merged)
+        .unwrap_or_else(|e| panic!("record: writing {}: {e}", samples_path.display()));
+    println!(
+        "# Pooled samples (TSV) are in \"{}\" .",
+        samples_path.display()
+    );
+    crate::map::write(&out_dir, None);
+    crate::overview::refresh(&out_dir);
+    let chart_path = out_dir.join("bench-hashes.chart.svg");
+    if let Some(svg) = crate::chart::from_samples(samples_path.to_str().expect("UTF-8 path")) {
+        std::fs::write(&chart_path, svg)
+            .unwrap_or_else(|e| panic!("record: writing {}: {e}", chart_path.display()));
+        println!("# Speed chart (SVG) is in \"{}\" .", chart_path.display());
+    }
+    if args.keep.is_none() {
+        let _ = std::fs::remove_dir_all(&run_root);
+    }
+    0
+}
+
 /// `exe`, copied into a directory beside it named for its provenance
 /// (`bench-hashes provenance`: the bench's commit and BLAKE3-Servil's, each with
 /// its tree's state): a path kept from an earlier build still runs what it
@@ -1612,6 +1964,18 @@ fn layouts(
     exe: &Path,
     seeds: std::ops::Range<usize>,
 ) -> Vec<String> {
+    let checkout = cache.join(name).join("src");
+    layouts_with_fork(bench, cache, name, exe, seeds, Some(&checkout))
+}
+
+fn layouts_with_fork(
+    bench: &Path,
+    cache: &Path,
+    name: &str,
+    exe: &Path,
+    seeds: std::ops::Range<usize>,
+    fork: Option<&Path>,
+) -> Vec<String> {
     let text = symbol_table_output(exe);
     let mut symbols = functions_named(&text);
     assert!(
@@ -1621,8 +1985,7 @@ fn layouts(
     );
     let side_dir = cache.join(name);
     let copy = bench_copy(&side_dir.join("target"));
-    let checkout = side_dir.join("src");
-    let patch_fork = fork_patch(&copy, &checkout);
+    let patch_fork = fork.map(|checkout| fork_patch(&copy, checkout));
     let link = side_dir.join("link");
     let mut first_layout: Option<(PathBuf, PathBuf)> = None;
     let mut prior_layouts: Vec<(PathBuf, String)> = Vec::new();
@@ -1678,10 +2041,11 @@ fn layouts(
         let deps = side_dir.join("target").join("release").join("deps");
         forget_last_link(&deps);
         let mut layout_cmd = Command::new("cargo");
+        if let Some(patch) = &patch_fork {
+            layout_cmd.args(["--config", patch]);
+        }
         layout_cmd
             .args([
-                "--config",
-                &patch_fork,
                 "rustc",
                 "--release",
                 "--locked",
@@ -1693,8 +2057,10 @@ fn layouts(
             .args(&flags)
             .current_dir(&copy)
             .env("CARGO_TARGET_DIR", side_dir.join("target"))
-            .env("BENCH_HASHES_CHECKOUT", bench)
-            .env("BENCH_HASHES_FORK", &checkout);
+            .env("BENCH_HASHES_CHECKOUT", bench);
+        if let Some(checkout) = fork {
+            layout_cmd.env("BENCH_HASHES_FORK", checkout);
+        }
         #[cfg(windows)]
         maybe_set_windows_prebuilt_nasm(&mut layout_cmd);
         let out = layout_cmd.output().expect("cargo runs");
@@ -3558,5 +3924,103 @@ mod tests {
             super::stage1_layout_count(Some(&prior), &["blake3-official"], 4, true),
             4
         );
+    }
+
+    #[test]
+    fn parse_record_args_defaults_and_forwarding() {
+        let a = super::parse_record_args(&["--all".into()]);
+        assert_eq!(a.layouts, 4);
+        assert!(a.fork.is_none());
+        assert!(!a.when_quiet);
+        assert!(a.keep.is_none());
+        assert!(a.sizes.is_none());
+        assert_eq!(a.bench_args, vec!["--all"]);
+
+        let b = super::parse_record_args(&[
+            "--fork".into(),
+            "/tmp/b3".into(),
+            "--layouts".into(),
+            "6".into(),
+            "--when-quiet".into(),
+            "--keep".into(),
+            "/tmp/out".into(),
+            "--sizes".into(),
+            "sizes.txt".into(),
+            "--all".into(),
+            "--expect-servil".into(),
+            "0".repeat(40),
+        ]);
+        assert_eq!(b.layouts, 6);
+        assert_eq!(b.fork.as_deref(), Some(std::path::Path::new("/tmp/b3")));
+        assert!(b.when_quiet);
+        assert_eq!(b.keep.as_deref(), Some(std::path::Path::new("/tmp/out")));
+        assert_eq!(b.sizes.as_deref(), Some(std::path::Path::new("sizes.txt")));
+        assert_eq!(b.bench_args.len(), 3);
+    }
+
+    #[test]
+    fn parse_record_args_rejects_invalid_layouts_and_managed_flags() {
+        for bad_n in ["0", "1", "5", "7", "8", "13", "24"] {
+            assert!(
+                std::panic::catch_unwind(|| {
+                    super::parse_record_args(&["--layouts".into(), bad_n.into()])
+                })
+                .is_err(),
+                "expected --layouts {bad_n} to fail"
+            );
+        }
+        for good_n in ["2", "3", "4", "6", "12"] {
+            assert_eq!(
+                super::parse_record_args(&["--layouts".into(), good_n.into()]).layouts,
+                good_n.parse::<usize>().unwrap()
+            );
+        }
+        for flag in [
+            "--layout-slot",
+            "--nonstop-visits",
+            "--train",
+            "--calibrate-only",
+            "--visits",
+            "--rounds",
+            "--for-regression-check",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| super::parse_record_args(&[flag.into()])).is_err(),
+                "expected {flag} to be rejected by record"
+            );
+        }
+    }
+
+    #[test]
+    fn record_keep_refuses_nonempty_and_sizes_resolves_relative_paths() {
+        let base = std::env::temp_dir().join(format!("bench-record-checks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let cache = base.join("cache");
+        let empty_keep = base.join("empty-keep");
+        let nonempty_keep = base.join("nonempty-keep");
+        std::fs::create_dir_all(&empty_keep).unwrap();
+        std::fs::create_dir_all(&nonempty_keep).unwrap();
+        std::fs::write(nonempty_keep.join("precious.txt"), "keep me").unwrap();
+
+        let prepared = super::prepare_record_run_root(Some(&empty_keep), &cache);
+        assert_eq!(prepared, super::canonicalize_path(&empty_keep).unwrap());
+        assert!(
+            std::panic::catch_unwind(|| {
+                super::prepare_record_run_root(Some(&nonempty_keep), &cache)
+            })
+            .is_err(),
+            "non-empty --keep directory must be rejected"
+        );
+        assert!(
+            nonempty_keep.join("precious.txt").is_file(),
+            "rejected --keep directory contents must remain intact"
+        );
+
+        let sizes_file = base.join("sizes.txt");
+        std::fs::write(&sizes_file, "ok\n").unwrap();
+        let resolved = super::resolve_record_sizes_path(std::path::Path::new("sizes.txt"), &base);
+        assert_eq!(resolved, super::canonicalize_path(&sizes_file).unwrap());
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

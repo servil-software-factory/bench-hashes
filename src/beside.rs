@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 /// A side's runs joined: each cell once, in the first run's order, its
 /// checked per-sample columns end to end (`SampleRow::extend_from`).
-fn joined(runs: &[ParsedSamples]) -> Vec<SampleRow> {
+pub(crate) fn joined(runs: &[ParsedSamples]) -> Vec<SampleRow> {
     let mut cells: Vec<SampleRow> = Vec::new();
     let mut at: crate::Map<String, usize> = crate::Map::default();
     for run in runs {
@@ -63,12 +63,55 @@ fn kept(row: &SampleRow, without: &[String]) -> bool {
         .any(|w| w == map_row || w == map_column || w == kind)
 }
 
-fn file(headers: &[String], rows: &[SampleRow]) -> String {
+pub(crate) fn file(headers: &[String], rows: &[SampleRow]) -> String {
     let mut out = vec![crate::SAMPLES_VERSION.to_owned()];
     out.extend(headers.iter().cloned());
     out.push(crate::SAMPLES_COLUMNS.to_owned());
     out.extend(rows.iter().map(SampleRow::format_tsv));
     out.join("\n") + "\n"
+}
+
+/// Pool `N` randomized-layout runs of the same build (`bench-hashes record`):
+/// joins every cell's per-sample columns end to end via [`joined`], keeps the
+/// first run's provenance headers, summarizes per-layout load status, and
+/// appends `# link layouts: ...` so readers and tools see the layout count.
+pub(crate) fn join_layout_runs(paths: &[PathBuf], layouts_note: &str) -> String {
+    assert!(
+        !paths.is_empty(),
+        "record: at least one layout run is needed"
+    );
+    let runs: Vec<ParsedSamples> = paths.iter().map(|p| read_sample_rows(p)).collect();
+    let rows = joined(&runs);
+    let mut headers: Vec<String> = runs[0]
+        .raw_headers
+        .iter()
+        .filter(|h| !h.starts_with("# load: ") && !h.starts_with("# link layouts: "))
+        .cloned()
+        .collect();
+    let load_lines: Vec<&str> = runs
+        .iter()
+        .filter_map(|r| {
+            r.raw_headers
+                .iter()
+                .find_map(|h| h.strip_prefix("# load: "))
+        })
+        .collect();
+    if !load_lines.is_empty() {
+        let all_quiet = load_lines.iter().all(|l| l.starts_with("quiet"));
+        let worst = load_lines
+            .iter()
+            .find(|l| !l.starts_with("quiet"))
+            .copied()
+            .unwrap_or(load_lines[0]);
+        let prefix = if all_quiet { "quiet" } else { "busy" };
+        headers.push(format!(
+            "# load: {prefix} across {} layouts (layout summary: {worst})",
+            runs.len()
+        ));
+    }
+    ensure_servil_version(&mut headers);
+    headers.push(format!("# link layouts: {layouts_note}"));
+    file(&headers, &rows)
 }
 
 /// Ensure a side's headers carry a `# blake3-servil version:` line (synthesizing
@@ -480,5 +523,43 @@ mod tests {
     #[should_panic(expected = "usage: bench-hashes beside")]
     fn a_second_folder_stops_with_the_usage() {
         command(&valid_command_and("second", &["DIR/out", "DIR/another"]));
+    }
+
+    #[test]
+    fn join_layout_runs_pools_samples_and_summarizes_load() {
+        let dir = std::env::temp_dir().join(format!("bench-join-layouts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |name: &str, load: &str, ns: u32| {
+            let path = dir.join(name);
+            let row = format!(
+                "blake3-servil-st\tsolo\tContinuousMessages\t64 B\tB\t{ns}/64,{ns}/64\t1,2\t-\t-\t1:2:3:0:0:0:0:0:0:0,1:2:3:0:0:0:0:0:0:0\t0,0"
+            );
+            std::fs::write(
+                &path,
+                format!(
+                    "{}\n# bench-hashes version: test\n# blake3-servil version: 0.22.0\n# load: {load}\n# power: mains power\n{}\n{row}\n",
+                    crate::SAMPLES_VERSION,
+                    crate::SAMPLES_COLUMNS
+                ),
+            )
+            .unwrap();
+            path
+        };
+        let p0 = mk("l0.tsv", "quiet: 0.00 CPUs", 54);
+        let p1 = mk("l1.tsv", "quiet: 0.01 CPUs", 55);
+        let p2 = mk("l2.tsv", "busy: 1.50 CPUs", 72);
+        let quiet_merged = join_layout_runs(&[p0.clone(), p1.clone()], "2 distinct layouts");
+        assert!(quiet_merged.contains("# load: quiet across 2 layouts"));
+        assert!(quiet_merged.contains("# link layouts: 2 distinct layouts"));
+        let parsed = crate::samples::parse_samples(&quiet_merged, "quiet");
+        assert_eq!(parsed.cells[0].1.len(), 4);
+
+        let busy_merged = join_layout_runs(&[p0, p1, p2], "3 distinct layouts");
+        assert!(busy_merged.contains("# load: busy across 3 layouts"));
+        assert!(busy_merged.contains("busy: 1.50 CPUs"));
+        let parsed_busy = crate::samples::parse_samples(&busy_merged, "busy");
+        assert_eq!(parsed_busy.cells[0].1.len(), 6);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
