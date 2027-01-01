@@ -5969,13 +5969,15 @@ fn hash_collection(
                 servil_blocks_msg(&all_blocks[start..start + count], len)
             })
             .collect();
-        let mut digests = vec![[0u8; 32]; slices.len()];
+        let mut digests = take_batch_digests(slices.len());
+        let out = &mut digests[..slices.len()];
         for _ in 0..iterations {
-            each(blake3_servil::Mode::Plain, black_box(&slices), &mut digests);
-            for digest in &digests {
+            each(blake3_servil::Mode::Plain, black_box(&slices), out);
+            for digest in out.iter() {
                 consume(digest);
             }
         }
+        keep_batch_digests(digests);
         return;
     }
     if matches!(
@@ -7024,13 +7026,18 @@ fn hash_merkle(
         point.messages.is_power_of_two() && input.len() == point.messages * leaf_len,
         "a tree's leaves are a power of two of one length"
     );
-    if leaf_len < BLOCK_LEN
-        && matches!(
-            algorithm,
-            Algorithm::Blake3ServilSt | Algorithm::Blake3ServilMt
-        )
-    {
-        return hash_merkle_packed(algorithm, input, point, iterations, consume);
+    if matches!(
+        algorithm,
+        Algorithm::Blake3ServilSt | Algorithm::Blake3ServilMt
+    ) {
+        if leaf_len < BLOCK_LEN {
+            return hash_merkle_packed(algorithm, input, point, iterations, consume);
+        }
+        if leaf_len % BLOCK_LEN == 0 {
+            return hash_merkle_block_leaves(
+                algorithm, input, point, leaf_len, iterations, consume,
+            );
+        }
     }
     let depth = point.messages.trailing_zeros() as usize;
     /* The leaves, then each layer's digests: a buffer each, of its size. */
@@ -7065,6 +7072,61 @@ fn hash_merkle(
     }
     for (k, buffer) in buffers.into_iter().enumerate() {
         keep_buffers(1, size(k) + BLOCK_SPARE, vec![buffer]);
+    }
+}
+
+/// A tree over whole-block leaves (`leaf_len >= 64`, `leaf_len % 64 == 0`),
+/// BLAKE3-Servil's way: the leaves are written once into a kept aligned buffer
+/// (matching every other contender's leaf write), then each layer's digests
+/// land directly in a kept `Packed<32>` whose `as_blocks()` view feeds the next
+/// parent layer with zero intermediate digest copy.
+#[inline(always)]
+fn hash_merkle_block_leaves(
+    algorithm: Algorithm,
+    input: &[u8],
+    point: Point,
+    leaf_len: usize,
+    iterations: usize,
+    mut consume: impl FnMut(&[u8]),
+) {
+    use blake3_servil::throughput::{Batch, Packed};
+    let depth = point.messages.trailing_zeros() as usize;
+    let hash_many = |mode: blake3_servil::Mode, batch: &Batch, out: &mut [[u8; 32]]| match algorithm
+    {
+        Algorithm::Blake3ServilSt => blake3_servil::throughput::hash_many(mode, batch, out),
+        Algorithm::Blake3ServilMt => {
+            blake3_servil::throughput::hash_many_multithreaded(mode, batch, out)
+        }
+        _ => unreachable!("the block-leaf tree is BLAKE3-Servil's"),
+    };
+    let mut leaf_buf = take_buffers(1, input.len() + BLOCK_SPARE).pop().unwrap();
+    let mut layers: Vec<Packed<32>> = (0..=depth)
+        .map(|k| take_packed::<32>(point.messages >> k))
+        .collect();
+    for _ in 0..iterations {
+        let at = block_start(&mut leaf_buf);
+        leaf_buf.extend_from_slice(black_box(input));
+        let leaf_blocks = servil_blocks(&leaf_buf[at..]);
+        let leaves = Batch::from_blocks(leaf_blocks, leaf_len);
+        hash_many(
+            blake3_servil::Mode::Keyed(Node::Leaf.key()),
+            &leaves,
+            &mut layers[0],
+        );
+        for k in 1..=depth {
+            let (done, rest) = layers.split_at_mut(k);
+            let parents = Batch::from_blocks(done[k - 1].as_blocks(), 2 * 32);
+            hash_many(
+                blake3_servil::Mode::Keyed(Node::Parent.key()),
+                &parents,
+                &mut rest[0],
+            );
+        }
+        consume(layers[depth].as_flattened());
+    }
+    keep_buffers(1, input.len() + BLOCK_SPARE, vec![leaf_buf]);
+    for layer in layers {
+        keep_packed::<32>(layer);
     }
 }
 
