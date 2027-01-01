@@ -5076,9 +5076,13 @@ fn one_message_call(algorithm: Algorithm) -> fn(&[blake3_servil::throughput::Blo
             use_digest(blake3_servil::convenience::hash(input).as_bytes());
         },
         Algorithm::Blake3ServilMt => |blocks, len| {
+            #[cfg(servil_hash_blocks_mt)]
+            let hash_mt = blake3_servil::throughput::hash_blocks_multithreaded;
+            #[cfg(not(servil_hash_blocks_mt))]
+            let hash_mt = blake3_servil::throughput::hash_multithreaded;
             use_digest(
                 call_hash_multithreaded(
-                    blake3_servil::throughput::hash_multithreaded,
+                    hash_mt,
                     blake3_servil::Mode::Plain,
                     servil_blocks_msg(blocks, len),
                 )
