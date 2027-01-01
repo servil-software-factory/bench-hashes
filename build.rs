@@ -520,6 +520,7 @@ fn servil_build_version(lock: &str, version: &str, commit: &str, clean: bool) ->
 fn emit_servil_package(lock: &str) {
     println!("cargo:rustc-check-cfg=cfg(servil_pipeline_scope)");
     println!("cargo:rustc-check-cfg=cfg(servil_hash_blocks_mt)");
+    println!("cargo:rustc-check-cfg=cfg(servil_blocks_copy_from_slice)");
     let block = package_block(lock, "blake3-servil-multithreaded")
         .or_else(|| package_block(lock, "blake3-servil"))
         .expect("blake3-servil or blake3-servil-multithreaded must be present in Cargo.lock");
@@ -562,6 +563,11 @@ fn emit_servil_package(lock: &str) {
                 .is_ok_and(|src| src.contains("pub fn hash_blocks_multithreaded("))
             {
                 println!("cargo:rustc-cfg=servil_hash_blocks_mt");
+            }
+            if fs::read_to_string(repository.join("src/block.rs"))
+                .is_ok_and(|src| src.contains("pub fn copy_from_slice("))
+            {
+                println!("cargo:rustc-cfg=servil_blocks_copy_from_slice");
             }
             /* The whole fork's state: nothing of the bench lives in it. */
             let state = git_state(&repository, &[]);
